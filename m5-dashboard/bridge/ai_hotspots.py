@@ -343,7 +343,7 @@ class RemoteFetchError(OSError):
 
 
 class AIHotspotMonitor(threading.Thread):
-    """Aggregate confirmed Codex resets, AIHOT changes and official AI feeds."""
+    """Aggregate confirmed quota resets, AIHOT changes and official AI feeds."""
 
     daemon = True
 
@@ -374,6 +374,7 @@ class AIHotspotMonitor(threading.Thread):
         self._codex_last_reset_id = ""
         self._codex_watch_id = ""
         self._aihot_cursor = ""
+        self._antigravity_seen: Optional[list[str]] = None
         self._etags: Dict[str, str] = {}
         self._source_health: Dict[str, Dict[str, Any]] = {}
         self._next_due: Dict[str, int] = {}
@@ -415,6 +416,9 @@ class AIHotspotMonitor(threading.Thread):
         self._codex_last_reset_id = str(value.get("codex_last_reset_id") or "")
         self._codex_watch_id = str(value.get("codex_watch_id") or "")
         self._aihot_cursor = str(value.get("aihot_cursor") or "")
+        antigravity_seen = value.get("antigravity_seen")
+        if isinstance(antigravity_seen, list):
+            self._antigravity_seen = [str(item) for item in antigravity_seen if item][-200:]
         self._etags = {
             str(key): str(item)
             for key, item in (value.get("etags") or {}).items()
@@ -442,6 +446,7 @@ class AIHotspotMonitor(threading.Thread):
                 "codex_last_reset_id": self._codex_last_reset_id,
                 "codex_watch_id": self._codex_watch_id,
                 "aihot_cursor": self._aihot_cursor,
+                "antigravity_seen": self._antigravity_seen,
                 "etags": copy.deepcopy(self._etags),
                 "events": copy.deepcopy(self._events[-self._max_queue() :]),
             }
@@ -571,6 +576,11 @@ class AIHotspotMonitor(threading.Thread):
                 return
         for current in reversed(self._events):
             same_url = bool(event.get("url")) and current.get("url") == event.get("url")
+            # The reset feed's IDs distinguish separate resets with the same headline.
+            if event["kind"] == "antigravity_reset":
+                continue
+            if current.get("kind") == "antigravity_reset" and not same_url:
+                continue
             same_title = current.get("fingerprint") == event.get("fingerprint")
             if not same_url and not same_title:
                 continue
@@ -723,6 +733,61 @@ class AIHotspotMonitor(threading.Thread):
             )
             self._codex_watch_id = watch_id
         self._health("codex_resets", True, now)
+
+    def _poll_antigravity_resets(self, now: int, config: Dict[str, Any]) -> None:
+        source_key = "antigravity_resets"
+        url = _canonical_url(
+            config.get("recent_url") or "https://aihot.news/api/v1/antigravity-resets/recent"
+        )
+        if not url:
+            raise ValueError("aihot.antigravity_resets.recent_url must use http or https")
+        value = self._fetch(url, source_key, json_body=True)
+        if value is None:
+            self._health(source_key, True, now)
+            return
+        events = value.get("events")
+        if not isinstance(events, list):
+            self._etags.pop(source_key, None)
+            raise RemoteFetchError("AIHOT Antigravity resets response is missing events")
+
+        baseline = self._antigravity_seen is None
+        seen = dict.fromkeys(self._antigravity_seen or [])
+        for reset in reversed(events):
+            if not isinstance(reset, dict) or (
+                reset.get("type"), reset.get("status"), reset.get("confirmationBasis")
+            ) != ("direct_reset", "confirmed", "source_post"):
+                continue
+            reset_id = str(reset.get("id") or "")
+            confirmed_at = _published_timestamp(reset.get("confirmedAt"))
+            if not reset_id or reset_id in seen or not 0 < confirmed_at <= now:
+                continue
+            seen[reset_id] = None
+            if baseline or not self._fresh(confirmed_at, now):
+                continue
+            posts = reset.get("posts") if isinstance(reset.get("posts"), list) else []
+            confirmation = next(
+                (post for post in posts if isinstance(post, dict) and post.get("stage") == "确认完成"),
+                {},
+            )
+            author = confirmation.get("author")
+            self._upsert_event(
+                self._event(
+                    event_id="antigravity-reset:" + reset_id,
+                    origin_id=reset_id,
+                    kind="antigravity_reset",
+                    severity="scream",
+                    title="Antigravity 额度已重置",
+                    summary=confirmation.get("text") or reset.get("title"),
+                    reason="AIHOT 收录了公开的 Antigravity 额度重置确认",
+                    source="AIHOT / @%s" % author if author else "AIHOT",
+                    url=_canonical_url(confirmation.get("url")) or _canonical_url(reset.get("url")),
+                    published_at=confirmed_at,
+                    received_at=now,
+                    score=100,
+                )
+            )
+        self._antigravity_seen = list(seen)[-200:]
+        self._health(source_key, True, now)
 
     def _bootstrap_aihot(self, now: int, config: Dict[str, Any]) -> None:
         snapshot_url = _canonical_url(
@@ -955,6 +1020,17 @@ class AIHotspotMonitor(threading.Thread):
             force,
             lambda: self._poll_codex_resets(current),
         )
+        antigravity_config = aihot_config.get("antigravity_resets")
+        if not isinstance(antigravity_config, dict):
+            antigravity_config = {}
+        if aihot_config.get("enabled", False) and antigravity_config.get("enabled", True):
+            self._run_source(
+                "antigravity_resets",
+                current,
+                max(600, int(antigravity_config.get("refresh_seconds", 600))),
+                force,
+                lambda: self._poll_antigravity_resets(current, antigravity_config),
+            )
         self._run_source(
             "aihot",
             current,

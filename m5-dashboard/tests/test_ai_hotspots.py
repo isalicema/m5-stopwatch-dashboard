@@ -307,6 +307,79 @@ class AIHotspotTests(unittest.TestCase):
             self.assertFalse(state["active"])
             self.assertEqual(state["counts"]["alert"], 0)
 
+    def test_antigravity_only_screams_for_new_source_confirmed_reset_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            now = int(dt.datetime.now(dt.timezone.utc).timestamp())
+
+            def reset(reset_id, confirmed_at, **overrides):
+                return {
+                    "id": reset_id,
+                    "type": "direct_reset",
+                    "status": "confirmed",
+                    "confirmationBasis": "source_post",
+                    "confirmedAt": dt.datetime.fromtimestamp(confirmed_at, dt.timezone.utc).isoformat(),
+                    "posts": [
+                        {"stage": "预告", "url": "https://x.com/_mohansolo/status/99"},
+                        {
+                            "stage": "确认完成",
+                            "author": "_mohansolo",
+                            "url": "https://x.com/_mohansolo/status/" + reset_id,
+                        },
+                    ],
+                    **overrides,
+                }
+
+            historic = reset("100", now - 1200)
+            first = reset("101", now + 600)
+            second = reset("102", now + 1200)
+            pending = reset("101", now + 600, status="pending")
+            inferred = reset("103", now + 1200, confirmationBasis="time_elapsed")
+            stale = reset("104", now - 90000)
+            payloads = [[historic, pending], [first, historic], [second, first, inferred, stale], [second, first]]
+            requests = []
+
+            def opener(request, timeout):
+                path = urlparse(request.full_url).path
+                if path.endswith("/antigravity-resets/recent"):
+                    self.assertEqual(urlparse(request.full_url).hostname, "aihot.news")
+                    requests.append(request)
+                    return json_response({"events": payloads.pop(0)}, {"ETag": '"reset-feed"'})
+                if path.endswith("/hot-topics"):
+                    return json_response({"items": []})
+                if path.endswith("/selected/snapshot"):
+                    return json_response({"cursor": "initial", "hasMore": False})
+                if path.endswith("/selected/changes"):
+                    return json_response({"cursor": "initial", "hasMore": False, "changes": []})
+                self.fail("Unexpected request: %s" % request.full_url)
+
+            config = {
+                "state_path": str(Path(directory) / "state.json"),
+                "aihot": {"enabled": True},
+                "official_sources": [],
+            }
+            opened = []
+            monitor = AIHotspotMonitor(config, lambda _state: None, opener=opener, launcher=opened.append)
+            self.assertFalse(monitor.poll_once(force=False, now=now)["active"])
+            self.assertFalse(monitor.poll_once(force=False, now=now + 300)["active"])
+            self.assertEqual(len(requests), 1)
+
+            state = monitor.poll_once(force=False, now=now + 600)
+            self.assertEqual(state["alert"]["id"], "antigravity-reset:101")
+            self.assertEqual(state["alert"]["severity"], "scream")
+            self.assertEqual(state["alert"]["source"], "AIHOT / @_mohansolo")
+            self.assertEqual(requests[1].get_header("If-none-match"), '"reset-feed"')
+            self.assertFalse(monitor.open_current()["active"])
+            self.assertEqual(opened, ["https://x.com/_mohansolo/status/101"])
+
+            state = monitor.poll_once(force=False, now=now + 1200)
+            self.assertEqual(state["unread_count"], 1)
+            self.assertEqual(state["alert"]["id"], "antigravity-reset:102")
+            self.assertFalse(monitor.acknowledge()["active"])
+
+            restarted = AIHotspotMonitor(config, lambda _state: None, opener=opener)
+            self.assertFalse(restarted.poll_once(now=now + 1800)["active"])
+            self.assertEqual(payloads, [])
+
     def test_aihot_snapshot_changes_and_remove_follow_the_public_contract(self):
         with tempfile.TemporaryDirectory() as directory:
             changes_call = 0
@@ -386,6 +459,7 @@ class AIHotspotTests(unittest.TestCase):
                     "codex_resets": {"enabled": False},
                     "aihot": {
                         "enabled": True,
+                        "antigravity_resets": {"enabled": False},
                         "snapshot_url": "https://aihot.test/api/v1/selected/snapshot",
                         "changes_url": "https://aihot.test/api/v1/selected/changes",
                         "hot_topics_url": "https://aihot.test/api/v1/hot-topics",
@@ -483,6 +557,7 @@ class AIHotspotTests(unittest.TestCase):
                     "codex_resets": {"enabled": False},
                     "aihot": {
                         "enabled": True,
+                        "antigravity_resets": {"enabled": False},
                         "snapshot_url": "https://aihot.test/api/v1/selected/snapshot",
                         "changes_url": "https://aihot.test/api/v1/selected/changes",
                         "hot_topics_url": "https://aihot.test/api/v1/hot-topics",

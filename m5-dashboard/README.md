@@ -109,7 +109,9 @@ DeepSeek/Kimi 官网、官方社交账号和官方模型组织的原文链接。
 AIHOT 首次同步使用完整 snapshot 的 `cursor`，之后逐页应用 changes，再保存返回的新
 `cursor`；遇到 `409 snapshot_required` 会重建基线。所有 HTTP 信源使用 `ETag`，限流时
 遵守 `Retry-After`。Codex Reset 的 `active_watch` 是预测，不会被呈现成已经确认重置；
-只有新的 `latest_reset.id` 无条件尖叫。
+新的 `latest_reset.id` 无条件尖叫。启用 AIHOT 时也会每 10 分钟查询 Antigravity 重置专线。
+首次同步建立基线，之后每条有原帖确认的新额度重置触发一次尖叫。预告和日常额度刷新保持静默。
+可在 `ai_hotspot.aihot.antigravity_resets.enabled` 单独关闭这条专线。
 
 Obsidian 默认只扫描 `~/Smart Workspace` 下的 Markdown，并硬排除 `Alice Writing`、
 隐藏目录、`.obsidian`、`.trash`、`.git` 和 `node_modules`；`lucky: true` 不能越过这些

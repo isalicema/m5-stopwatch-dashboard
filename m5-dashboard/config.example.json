@@ -57,7 +57,12 @@
       "changes_url": "https://aihot.virxact.com/api/v1/selected/changes",
       "hot_topics_url": "https://aihot.virxact.com/api/v1/hot-topics",
       "fields": "default",
-      "refresh_seconds": 300
+      "refresh_seconds": 300,
+      "antigravity_resets": {
+        "enabled": true,
+        "recent_url": "https://aihot.news/api/v1/antigravity-resets/recent",
+        "refresh_seconds": 600
+      }
     },
     "official_sources": [
       {"name": "OpenAI News", "url": "https://openai.com/news/rss.xml"},
