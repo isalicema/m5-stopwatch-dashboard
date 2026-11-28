@@ -24,6 +24,29 @@ int main() {
   assert(!dashboardWaitingAlertUpdate(waitingAlert, 1, UINT32_MAX - 2000, 5000));
   assert(dashboardWaitingAlertUpdate(waitingAlert, 1, 2999, 5000));
 
+  DashboardHttpLink httpLink;
+  httpLink.recordStatePoll(false);
+  assert(!httpLink.online);
+  assert(httpLink.pollInterval(2000, 10000) == 2000);
+  httpLink.recordStatePoll(true);
+  assert(httpLink.online);
+  assert(httpLink.pollInterval(2000, 10000) == 2000);
+  httpLink.recordStatePoll(false);
+  assert(httpLink.online);
+  assert(httpLink.pollInterval(2000, 10000) == 500);
+  assert(httpLink.pollInterval(300, 10000) == 300);
+  httpLink.recordStatePoll(false);
+  assert(httpLink.online);
+  httpLink.recordStatePoll(false);
+  assert(!httpLink.online);
+  assert(httpLink.pollInterval(2000, 10000) == 10000);
+  httpLink.recordStatePoll(true);
+  assert(httpLink.online);
+  assert(httpLink.pollInterval(2000, 10000) == 2000);
+  httpLink = {};
+  assert(!httpLink.online);
+  assert(httpLink.pollInterval(2000, 10000) == 2000);
+
   assert(dashboardOtaSha256Valid(
       "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 64));
   assert(!dashboardOtaSha256Valid(

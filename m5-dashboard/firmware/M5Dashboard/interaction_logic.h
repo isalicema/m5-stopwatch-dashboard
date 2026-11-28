@@ -2,6 +2,31 @@
 
 #include <cstdint>
 
+struct DashboardHttpLink {
+  bool online = false;
+
+  void recordStatePoll(bool received) {
+    if (received) {
+      online = true;
+      consecutiveFailures = 0;
+      slowRetry = false;
+    } else if (online && ++consecutiveFailures >= 3) {
+      online = false;
+      slowRetry = true;
+    }
+  }
+
+  uint32_t pollInterval(uint32_t normalMs, uint32_t offlineMs) const {
+    constexpr uint32_t retryMs = 500;
+    if (slowRetry) return offlineMs;
+    return online && consecutiveFailures > 0 && normalMs > retryMs ? retryMs : normalMs;
+  }
+
+ private:
+  uint8_t consecutiveFailures = 0;
+  bool slowRetry = false;
+};
+
 enum class DashboardGesture {
   none,
   page,

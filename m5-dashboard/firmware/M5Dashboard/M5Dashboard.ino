@@ -205,7 +205,7 @@ DashboardSettings settings;
 ProvisioningPortal provisioning;
 WiFiUDP discoveryUdp;
 bool haveData = false;
-bool bridgeOnline = false;
+DashboardHttpLink dashboardHttpLink;
 bool usbBridgeOnline = false;
 bool configMode = false;
 bool discoveryUdpStarted = false;
@@ -553,6 +553,7 @@ constexpr uint32_t kWifiRetryIntervalMs = 750;
 constexpr uint32_t kWifiConnectAttemptMs = 12000;
 constexpr uint32_t kAutoWifiSearchTimeoutMs = 60000;
 constexpr uint32_t kUsbRequestIntervalMs = 2000;
+constexpr uint32_t kOfflineHttpRefreshMs = 10000;
 constexpr uint32_t kUsbReplyGraceMs = 500;
 constexpr uint32_t kUsbStateStaleMs = 6000;
 constexpr uint32_t kFocusReconcileWindowMs = 4000;
@@ -1600,7 +1601,7 @@ bool typelessUsbAvailable() {
 DashboardTypelessMode availableTypelessMode() {
   return dashboardTypelessMode(
       typelessUsbAvailable(), WiFi.status() == WL_CONNECTED,
-      bridgeOnline && activeBridgeHost.length() > 0 && activeBridgePort > 0);
+      dashboardHttpLink.online && activeBridgeHost.length() > 0 && activeBridgePort > 0);
 }
 
 void drawBatteryStatusAt(uint16_t background, uint16_t normalColor,
@@ -2160,7 +2161,7 @@ void drawConnectionOverlay() {
   constexpr int y = 118;
   constexpr int width = 310;
   constexpr int height = 214;
-  bool online = usbBridgeOnline || bridgeOnline;
+  bool online = usbBridgeOnline || dashboardHttpLink.online;
   uint16_t accent = online ? rgb(89, 161, 79) : rgb(225, 87, 89);
   String channel = usbBridgeOnline ? "USB直连"
                                    : WiFi.status() == WL_CONNECTED ? "无线网络" : "未连接";
@@ -4055,7 +4056,7 @@ void startProvisioning() {
   requireHighPerformance();
   configMode = true;
   provisioningTouchPending = false;
-  bridgeOnline = false;
+  dashboardHttpLink = {};
   discoveryUdp.stop();
   discoveryUdpStarted = false;
   String apName = provisioningAccessPointName();
@@ -5382,7 +5383,7 @@ void updateHttpOta() {
   bool voiceActive = voiceSessionActive || voiceCaptureActive;
   if (appMode != DashboardAppMode::dashboard || currentPage != 0 ||
       overlayMode != OverlayMode::none ||
-      !dashboardOtaCanStart(WiFi.status() == WL_CONNECTED, bridgeOnline,
+      !dashboardOtaCanStart(WiFi.status() == WL_CONNECTED, dashboardHttpLink.online,
                             screenLocked, configMode, voiceActive, timerActive,
                             completionAnimationRunning, deviceBatteryLevel,
                             deviceUsbConnected)) {
@@ -5474,8 +5475,16 @@ bool fetchState() {
     if (statusCode != HTTP_CODE_UNAUTHORIZED && statusCode != HTTP_CODE_FORBIDDEN) break;
   }
   if (!received) return false;
-  bridgeOnline = true;
   return applyDashboardState(dashboardStateDocument);
+}
+
+void pollDashboardHttpState() {
+  lastFetchAt = millis();
+  if (usbBridgeOnline) return;
+  bool received = fetchState();
+  dashboardHttpLink.recordStatePoll(received);
+  // Allow the retry interval to elapse even if the failed request timed out.
+  if (!received) lastFetchAt = millis();
 }
 
 void sendUsbDashboardAction(const String &action) {
@@ -5514,12 +5523,13 @@ bool sendHttpDashboardAction(const String &path, uint16_t timeoutMs = 3000) {
       http.end();
       if (parseError) return false;
       activeTokenSlot = tokenIndex;
-      bridgeOnline = true;
       // POST actions now return a tiny {"ok":true} acknowledgement. Older
       // bridges returned a full state snapshot, so retain that fallback while
       // installations roll forward.
       if (doc["ok"].is<bool>()) return doc["ok"].as<bool>();
-      return applyDashboardState(doc);
+      bool applied = applyDashboardState(doc);
+      if (applied) dashboardHttpLink.recordStatePoll(true);
+      return applied;
     }
     http.end();
     if (statusCode != HTTP_CODE_UNAUTHORIZED && statusCode != HTTP_CODE_FORBIDDEN) break;
@@ -5755,6 +5765,12 @@ uint32_t dashboardStateRefreshInterval() {
   return kUsbRequestIntervalMs;
 }
 
+uint32_t dashboardHttpRefreshInterval() {
+  if (usbBridgeOnline) return dashboardStateRefreshInterval();
+  return dashboardHttpLink.pollInterval(
+      dashboardStateRefreshInterval(), kOfflineHttpRefreshMs);
+}
+
 void updateUsbBridge() {
   while (dashboardBridgeSerial.available() > 0) {
     char value = static_cast<char>(dashboardBridgeSerial.read());
@@ -5810,7 +5826,7 @@ void processDiscoveryResponses() {
         if (discoveredPort >= 1 && discoveredPort <= 65535) {
           String candidate = discoveryUdp.remoteIP().toString();
           if (candidate.length() > 0 &&
-              (!bridgeOnline || activeBridgeHost.length() == 0 || settings.host.length() == 0)) {
+              (!dashboardHttpLink.online || activeBridgeHost.length() == 0 || settings.host.length() == 0)) {
             activeBridgeHost = candidate;
             activeBridgePort = static_cast<uint16_t>(discoveredPort);
           }
@@ -5846,8 +5862,7 @@ void updateCompletionFetchHint() {
   }
   if (WiFi.status() != WL_CONNECTED || activeBridgeHost.length() == 0) return;
   completionFetchPending = false;
-  lastFetchAt = now;
-  if (!fetchState()) bridgeOnline = false;
+  pollDashboardHttpState();
 }
 
 void updateBridgeDiscovery() {
@@ -5863,14 +5878,14 @@ void updateBridgeDiscovery() {
   if (!discoveryUdpStarted) return;
 
   processDiscoveryResponses();
-  if (!bridgeOnline && (lastDiscoveryAt == 0 || millis() - lastDiscoveryAt >= 5000)) {
+  if (!dashboardHttpLink.online && (lastDiscoveryAt == 0 || millis() - lastDiscoveryAt >= 5000)) {
     lastDiscoveryAt = millis();
     sendDiscoveryQuery();
   }
 }
 
 void resetBridgeForNetworkChange() {
-  bridgeOnline = false;
+  dashboardHttpLink = {};
   haveData = false;
   completionFetchPending = false;
   activeTokenSlot = -1;
@@ -7262,10 +7277,9 @@ void loop() {
     updateBridgeDiscovery();
     updateCompletionFetchHint();
     uint32_t now = millis();
-    if (now - lastFetchAt >= dashboardStateRefreshInterval() &&
+    if (now - lastFetchAt >= dashboardHttpRefreshInterval() &&
         !usbReplyPending(now, lastUsbRequestAt, kUsbReplyGraceMs)) {
-      lastFetchAt = now;
-      if (!usbBridgeOnline && !fetchState()) bridgeOnline = false;
+      pollDashboardHttpState();
     }
     delay(25);
     return;
@@ -7319,10 +7333,9 @@ void loop() {
         drawCurrentPage();
       }
     }
-    if (now - lastFetchAt >= dashboardStateRefreshInterval() &&
+    if (now - lastFetchAt >= dashboardHttpRefreshInterval() &&
         !usbReplyPending(now, lastUsbRequestAt, kUsbReplyGraceMs)) {
-      lastFetchAt = now;
-      if (!usbBridgeOnline && !fetchState()) bridgeOnline = false;
+      pollDashboardHttpState();
       drawCurrentPage();
     }
     delay(10);
@@ -7478,11 +7491,10 @@ void loop() {
   }
 
   if (!touchPending &&
-      millis() - lastFetchAt >= dashboardStateRefreshInterval() &&
+      millis() - lastFetchAt >= dashboardHttpRefreshInterval() &&
       !usbReplyPending(millis(), lastUsbRequestAt, kUsbReplyGraceMs)) {
-    lastFetchAt = millis();
     bool hadDataBeforeFetch = haveData;
-    if (!usbBridgeOnline && !fetchState()) bridgeOnline = false;
+    pollDashboardHttpState();
     // The Clock page owns a once-per-second patch renderer. Do not undo that
     // work with the normal two-second state-sync redraw; the next minute
     // boundary refreshes the complete page and picks up weather, usage, focus,

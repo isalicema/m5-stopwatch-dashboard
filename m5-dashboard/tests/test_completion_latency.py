@@ -29,7 +29,13 @@ class CompletionLatencyTests(unittest.TestCase):
         end = self.source.index("\n}\n", start)
         function = self.source[start:end]
         self.assertIn("sendUsbStateRequest();", function)
-        self.assertIn("if (!fetchState()) bridgeOnline = false;", function)
+        self.assertIn("pollDashboardHttpState();", function)
+        start = self.source.index("void pollDashboardHttpState()")
+        end = self.source.index("\n}\n", start)
+        poll = self.source[start:end]
+        self.assertIn("if (usbBridgeOnline) return;", poll)
+        self.assertIn("dashboardHttpLink.recordStatePoll(received);", poll)
+        self.assertNotIn("bridgeOnline", self.source)
 
     def test_codex_history_cannot_starve_newer_claude_completions(self):
         start = self.source.index("void appendDashboardResults(")
