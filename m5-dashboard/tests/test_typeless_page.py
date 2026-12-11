@@ -15,12 +15,12 @@ class TypelessPageTests(unittest.TestCase):
             PROJECT / "firmware/M5Dashboard/interaction_logic.h"
         ).read_text(encoding="utf-8")
 
-    def test_typeless_is_the_fifth_page(self):
-        self.assertIn("constexpr int pageCount = 7;", self.source)
+    def test_typeless_follows_antigravity(self):
+        self.assertIn("constexpr int pageCount = kDashboardPageCount;", self.source)
         self.assertIn('drawEditorialHeader("Typeless", modeLabel, ink);', self.source)
         self.assertIn(': macMode ? "MAC MIC"', self.source)
         self.assertIn('usbMode ? "USB MIC"', self.source)
-        self.assertIn("currentPage == 4", self.source)
+        self.assertIn("currentPage == kTypelessPage", self.source)
         self.assertIn("dashboardVoiceTouchTarget(designX, designY)", self.source)
         self.assertIn("toggleVoiceSession();", self.source)
 

@@ -68,6 +68,9 @@ class IconAssetTests(unittest.TestCase):
                 re.DOTALL,
             )
         }
+        packed_assets = {
+            name: assets.pop(name) for name in tuple(assets) if name.endswith("_packed")
+        }
         completion_sizes = (96, 80, 64, 48, 32)
         completion_names = {
             f"{provider}_completion_icon_{size}_rgb565"
@@ -76,7 +79,7 @@ class IconAssetTests(unittest.TestCase):
         }
         self.assertEqual(
             set(assets),
-            {"codex_brand_icon_rgb565", "claude_brand_icon_rgb565"}
+            {"codex_brand_icon_rgb565", "claude_brand_icon_rgb565", "antigravity_brand_icon_rgb565"}
             | completion_names,
         )
         self.assertEqual(len(assets["codex_brand_icon_rgb565"]), 96 * 96)
@@ -93,6 +96,7 @@ class IconAssetTests(unittest.TestCase):
         expected_assets = (
             ("codex_brand_icon_rgb565", "codex-brand-icon-96.png", (95, 103, 255)),
             ("claude_brand_icon_rgb565", "claude-brand-icon-96.png", (226, 122, 86)),
+            ("antigravity_brand_icon_rgb565", "antigravity-brand-icon-96.png", (56, 201, 232)),
         )
         for array_name, filename, background in expected_assets:
             with Image.open(FEATURE_ASSET_DIR / filename) as image:
@@ -138,6 +142,33 @@ class IconAssetTests(unittest.TestCase):
                     for value in assets[f"{provider}_completion_icon_{size}_rgb565"]
                 ]
                 self.assertEqual(actual_pixels, expected_pixels, f"{provider}-{size}")
+
+        with Image.open(FEATURE_ASSET_DIR / "antigravity-brand-icon-96.png") as image:
+            antigravity = image.convert("RGBA")
+        for size in completion_sizes:
+            words = packed_assets[f"antigravity_completion_icon_{size}_packed"]
+            encoded = iter(int(word, 16) for word in words)
+            decoded = []
+            for _ in range(size):
+                row = []
+                while len(row) < size:
+                    control = next(encoded)
+                    count = control & 0x7FFF
+                    self.assertGreater(count, 0)
+                    if control & 0x8000:
+                        row.extend([next(encoded)] * count)
+                    else:
+                        row.extend(next(encoded) for _ in range(count))
+                self.assertEqual(len(row), size)
+                decoded.extend(row)
+            self.assertIsNone(next(encoded, None))
+            scaled = antigravity.resize((size, size), Image.Resampling.LANCZOS)
+            opaque = Image.alpha_composite(Image.new("RGBA", scaled.size, (7, 16, 21, 255)), scaled)
+            expected = [
+                ((red & 0xF8) << 8) | ((green & 0xFC) << 3) | (blue >> 3)
+                for red, green, blue in opaque.convert("RGB").getdata()
+            ]
+            self.assertEqual(decoded, expected, f"antigravity-{size}")
 
     def test_provider_percent_is_a_tight_antialiased_rgba_glyph(self):
         embedded = embedded_pngs(BRAND_HEADER)

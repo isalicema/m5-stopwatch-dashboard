@@ -6,6 +6,15 @@
 #include "../firmware/M5Dashboard/ota_logic.h"
 
 int main() {
+  assert(kDashboardPageCount == 8);
+  assert(dashboardNextPage(kClaudePage, 1) == kAntigravityPage);
+  assert(dashboardNextPage(kAntigravityPage, 1) == kTypelessPage);
+  assert(dashboardNextPage(kObsidianPage, 1) == kClockPage);
+  assert(dashboardNextPage(kClockPage, -1) == kObsidianPage);
+  assert(!dashboardLiveEventBaseline(false, true, 100, 110, 15000));
+  assert(!dashboardLiveEventBaseline(true, false, 100, 110, 15000));
+  assert(dashboardLiveEventBaseline(true, true, 100, 15100, 15000));
+  assert(!dashboardLiveEventBaseline(true, true, 100, 15101, 15000));
   DashboardWaitingAlertModel waitingAlert;
   dashboardWaitingAlertSeed(waitingAlert, 1);
   assert(!dashboardWaitingAlertUpdate(waitingAlert, 1, 8000, 5000));
@@ -641,5 +650,21 @@ int main() {
   assert(completion.successRadius == kDashboardCompletionFullRadius);
   assert(completion.intensityPercent == 50);
   assert(!dashboardCompletionAnimationFrame(kDashboardCompletionDurationMs).visible);
+
+  auto colors = dashboardCompletionPalette(kAntigravityCompletionProvider);
+  assert(colors.accent.red == 56 && colors.accent.green == 201 && colors.accent.blue == 232);
+  const uint16_t packedRow[] = {0x8003, 0x1234, 2, 0xABCD, 0xFFFF};
+  uint16_t unpackedRow[5] = {};
+  assert(dashboardUnpackCompletionRow(packedRow, unpackedRow, 5) == packedRow + 5);
+  assert(unpackedRow[0] == 0x1234 && unpackedRow[2] == 0x1234 &&
+         unpackedRow[3] == 0xABCD && unpackedRow[4] == 0xFFFF);
+  DashboardAntigravityCompletions completions;
+  completions.observe(100, false);
+  completions.observe(100, true);
+  assert(!completions.take());
+  completions.observe(101, true);
+  completions.observe(102, true);
+  completions.observe(101, true);
+  assert(completions.take() && completions.take() && !completions.take());
   return 0;
 }

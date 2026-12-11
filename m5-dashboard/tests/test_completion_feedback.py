@@ -30,11 +30,11 @@ class CompletionFeedbackTests(unittest.TestCase):
 
         self.assertIn("frame.ringDegrees", overlay)
         self.assertIn("frame.successRadius", overlay)
-        self.assertIn("claudeProvider ? 217 : 95", overlay)
+        self.assertIn("dashboardCompletionPalette(completionProvider)", overlay)
         self.assertIn("editorialFrameAccentActive = false", overlay)
         self.assertIn("editorialFrameBurstActive = false", overlay)
         self.assertIn(
-            "drawCompletionProviderIcon(claudeProvider, frame.providerIconStep)",
+            "drawCompletionProviderIcon(completionProvider, frame.providerIconStep)",
             overlay,
         )
         self.assertIn("drawCompletionCheck(frame.successRadius, checkColor)", overlay)
@@ -75,7 +75,7 @@ class CompletionFeedbackTests(unittest.TestCase):
             "if (frame.successRadius < kDashboardCompletionFullRadius)",
             background,
         )
-        self.assertIn("return rgb(backgroundR, backgroundG, backgroundB);", background)
+        self.assertIn("return rgb(background.red, background.green, background.blue);", background)
 
     def test_ai_completion_uses_one_clock_and_background_for_the_whole_frame(self):
         start = self.source.index("void drawCurrentPage() {")
@@ -87,6 +87,29 @@ class CompletionFeedbackTests(unittest.TestCase):
         self.assertIn("renderCurrentPage(now, background);", draw)
         self.assertIn("pushRenderedFrame(background);", draw)
         self.assertEqual(draw.count("uint32_t now = millis();"), 1)
+
+    def test_completion_providers_wait_for_the_active_antigravity_animation(self):
+        start = self.source.index("bool updateCompletionResults() {")
+        end = self.source.index("\n}\n", start)
+        update = self.source[start:end]
+        self.assertIn("completionAnimationRunning && completionProvider == kAntigravityCompletionProvider", update)
+        self.assertIn("deferredProviderCompletion = *newest", update)
+        start = self.source.index("void updateCompletionAnimation() {")
+        end = self.source.index("\n}\n", start)
+        animation = self.source[start:end]
+        self.assertIn("if (!completionAnimationRunning) {", animation)
+        self.assertIn("startCompletionAnimation(deferredProviderCompletion.provider", animation)
+        self.assertIn("antigravityCompletions.take()", animation)
+
+    def test_antigravity_reconnect_and_standby_do_not_replay_old_sequences(self):
+        start = self.source.index("bool applyDashboardState(")
+        end = self.source.index("\n}\n", start)
+        apply = self.source[start:end]
+        self.assertIn("dashboardLiveEventBaseline(", apply)
+        self.assertIn("if (!liveCompletionBaseline)", apply)
+        self.assertIn("antigravityCompletions.pending = 0", apply)
+        self.assertIn("completionBaselineReady && liveCompletionBaseline && !screenLocked", apply)
+        self.assertIn("appMode == DashboardAppMode::dashboard", apply)
 
     def test_clock_patch_waits_for_completion_state_machine_to_exit(self):
         self.assertIn("!completionAnimationRunning) {", self.source)

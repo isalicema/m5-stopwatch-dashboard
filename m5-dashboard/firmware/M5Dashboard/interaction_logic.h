@@ -2,6 +2,29 @@
 
 #include <cstdint>
 
+enum DashboardPageIndex {
+  kClockPage,
+  kFocusPage,
+  kCodexPage,
+  kClaudePage,
+  kAntigravityPage,
+  kTypelessPage,
+  kHotspotPage,
+  kObsidianPage,
+  kDashboardPageCount,
+};
+
+constexpr int dashboardNextPage(int page, int delta) {
+  return (page + delta + kDashboardPageCount) % kDashboardPageCount;
+}
+
+constexpr bool dashboardLiveEventBaseline(bool hadData, bool wasOnline,
+                                          uint32_t lastAppliedAt, uint32_t now,
+                                          uint32_t maximumGapMs) {
+  return hadData && wasOnline && lastAppliedAt != 0 &&
+         static_cast<uint32_t>(now - lastAppliedAt) <= maximumGapMs;
+}
+
 struct DashboardHttpLink {
   bool online = false;
 
@@ -82,7 +105,7 @@ enum class DashboardTypelessMode {
 
 constexpr int kEditorialHeaderX = 124;
 constexpr int kEditorialHeaderBoundsY = 48;
-constexpr int kEditorialHeaderBoundsWidth = 104;
+constexpr int kEditorialHeaderBoundsWidth = 136;
 constexpr int kEditorialHeaderBoundsHeight = 72;
 constexpr int kEditorialHeaderFirstLineY = 62;
 constexpr int kEditorialHeaderSecondLineY = 92;

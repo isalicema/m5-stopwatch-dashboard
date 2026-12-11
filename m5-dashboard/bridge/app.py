@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .ai_hotspots import AIHotspotMonitor
 from .ai_usage_client import AIUsageMonitor
+from .antigravity_activity import AntigravityActivityMonitor
 from .claude_client import ClaudeMonitor
 from .codex_client import CodexMonitor
 from .discovery import CompletionBeacon, DiscoveryResponder
@@ -265,7 +266,8 @@ def record_completion(
 ) -> Dict[str, Any]:
     """Acknowledge the official receipt and alert the watch without remote polling."""
     result = dashboard.add_completion(provider, payload)
-    monitor.wake()
+    if monitor is not None:
+        monitor.wake()
     for sink in sinks:
         try:
             sink(provider)
@@ -307,6 +309,10 @@ def main(argv: Optional[list[str]] = None) -> None:
     ) -> Dict[str, Any]:
         return record_completion(dashboard, provider, monitor, completion_sinks, payload)
 
+    completion_callbacks["antigravity"] = lambda payload: completed(
+        "antigravity", None, payload
+    )
+
     ticktick_monitor: Optional[TickTickMonitor] = None
     if ticktick_config.get("enabled", True):
         ticktick_monitor = TickTickMonitor(ticktick_config, dashboard.set_ticktick)
@@ -334,6 +340,9 @@ def main(argv: Optional[list[str]] = None) -> None:
         workers.append(monitor)
     if ai_usage_config.get("enabled", False):
         monitor = AIUsageMonitor(ai_usage_config, dashboard.set_ai_usage)
+        monitor.start()
+        workers.append(monitor)
+        monitor = AntigravityActivityMonitor(dashboard.set_antigravity_activity)
         monitor.start()
         workers.append(monitor)
     if ai_hotspot_config.get("enabled", False):

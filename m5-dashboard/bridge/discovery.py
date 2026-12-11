@@ -20,7 +20,7 @@ def build_discovery_response(http_port: int) -> bytes:
 
 def build_completion_event(provider: str) -> bytes:
     normalized = str(provider or "").lower()
-    if normalized not in {"codex", "claude"}:
+    if normalized not in {"codex", "claude", "antigravity"}:
         raise ValueError("invalid completion provider")
     return (COMPLETION_EVENT_PREFIX + normalized).encode("ascii")
 

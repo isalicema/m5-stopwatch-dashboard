@@ -190,10 +190,14 @@ struct AIUsageData {
 TickTickData ticktick;
 CodexData codex;
 CodexData claude;
+CodexData antigravity;
+bool antigravitySynced = false;
+bool antigravityQuotaStale = false;
 DashboardWaitingAlertModel codexWaitingAlert;
 AIUsageData aiUsage;
 TranscriptCollection codexTranscripts;
 TranscriptCollection claudeTranscripts;
+TranscriptCollection antigravityTasks;
 DashboardResultCollection dashboardResults;
 // Reuse one JSON arena for the frequent state poll. Recreating a dynamic
 // document every two seconds caused avoidable heap churn during long uptimes.
@@ -212,8 +216,8 @@ bool discoveryUdpStarted = false;
 bool completionFetchPending = false;
 uint32_t lastCompletionHintAt = 0;
 bool configHoldTriggered = false;
-int currentPage = 0;
-constexpr int pageCount = 7;
+int currentPage = kClockPage;
+constexpr int pageCount = kDashboardPageCount;
 // The selected UI source uses #F8F5ED. On the StopWatch's high-brightness
 // RGB565 panel that value reads as neutral white, so use a slightly warmer
 // hardware-calibrated paper tone. The first #F7F1E2 calibration was still too
@@ -331,9 +335,9 @@ RTC_DATA_ATTR bool openWifiPickerAfterRestart = false;
 constexpr uint32_t kRenderDiagnosticMagic = 0x4D354447;
 RTC_DATA_ATTR uint32_t renderDiagnosticMagic = kRenderDiagnosticMagic;
 RTC_DATA_ATTR uint16_t renderDiagnosticStage = 0;
-RTC_DATA_ATTR uint8_t renderDiagnosticPage = 7;
+RTC_DATA_ATTR uint8_t renderDiagnosticPage = pageCount;
 uint16_t previousRenderDiagnosticStage = 0;
-uint8_t previousRenderDiagnosticPage = 7;
+uint8_t previousRenderDiagnosticPage = pageCount;
 uint8_t bootResetReason = 0;
 bool bootDiagnosticAcknowledged = false;
 volatile bool voiceCaptureFailed = false;
@@ -350,6 +354,9 @@ uint8_t completionCount = 1;
 bool completionBaselineReady = false;
 int64_t lastSeenCodexCompletionAt = 0;
 int64_t lastSeenClaudeCompletionAt = 0;
+DashboardAntigravityCompletions antigravityCompletions;
+DashboardResult deferredProviderCompletion;
+size_t deferredProviderCompletionCount = 0;
 int lastAnimatedIconPage = -1;
 int lastAnimatedIconMode = -1;
 size_t lastAnimatedIconFrame = static_cast<size_t>(-1);
@@ -575,17 +582,18 @@ constexpr char kUsbDiagnosticPrefix[] = "M5DASH_USB_V1|DIAG|";
 void markRenderDiagnostic(uint16_t stage, int page = -1) {
   renderDiagnosticMagic = kRenderDiagnosticMagic;
   renderDiagnosticStage = stage;
-  renderDiagnosticPage = static_cast<uint8_t>(page >= 0 && page < pageCount ? page : 7);
+  renderDiagnosticPage = static_cast<uint8_t>(page >= 0 && page < pageCount ? page : pageCount);
 }
 
 void markProviderLoopDiagnostic(uint16_t stage) {
   if (appMode == DashboardAppMode::dashboard &&
-      (currentPage == 2 || currentPage == 3)) {
+      (currentPage == kCodexPage || currentPage == kClaudePage)) {
     markRenderDiagnostic(stage, currentPage);
   }
 }
 
 void drawCurrentPage();
+String dashboardResultSource(const DashboardResult &result);
 void enterAppLauncher();
 void updateLocalCountdownTimer();
 bool readBButtonPressed();
@@ -648,34 +656,27 @@ uint16_t currentRenderedBackground(uint32_t now) {
     DashboardCompletionAnimationFrame frame = dashboardCompletionAnimationFrame(
         static_cast<uint32_t>(now - completionAnimationStartedAt));
     if (frame.visible) {
-      bool claudeProvider = completionProvider == 'A';
-      uint8_t backgroundR = claudeProvider ? 15 : 7;
-      uint8_t backgroundG = claudeProvider ? 11 : 8;
-      uint8_t backgroundB = claudeProvider ? 9 : 17;
+      auto palette = dashboardCompletionPalette(completionProvider);
+      auto background = palette.background;
+      auto accent = palette.accent;
       // The completion compositor replaces the 450 px design canvas with a
       // dark provider animation. Keep the surrounding 8 px of the 466 px
       // physical frame on that same background from the very first visible
       // frame; otherwise the round panel exposes four paper-coloured points at
       // its top, right, bottom, and left edges.
       if (frame.successRadius < kDashboardCompletionFullRadius) {
-        return rgb(backgroundR, backgroundG, backgroundB);
+        return rgb(background.red, background.green, background.blue);
       }
-      uint8_t accentR = claudeProvider ? 217 : 95;
-      uint8_t accentG = claudeProvider ? 119 : 103;
-      uint8_t accentB = claudeProvider ? 87 : 255;
-      uint8_t intensity = frame.intensityPercent;
+      const uint8_t intensity = frame.intensityPercent;
       return rgb(
-          static_cast<uint8_t>(backgroundR +
-                               (static_cast<int>(accentR) - backgroundR) * intensity / 100),
-          static_cast<uint8_t>(backgroundG +
-                               (static_cast<int>(accentG) - backgroundG) * intensity / 100),
-          static_cast<uint8_t>(backgroundB +
-                               (static_cast<int>(accentB) - backgroundB) * intensity / 100));
+          background.red + (accent.red - background.red) * intensity / 100,
+          background.green + (accent.green - background.green) * intensity / 100,
+          background.blue + (accent.blue - background.blue) * intensity / 100);
     }
   }
   if (kProviderRegressionSafeRenderer && haveData &&
-      overlayMode == OverlayMode::none && (currentPage == 2 || currentPage == 3)) {
-    return currentPage == 2 ? rgb(7, 8, 17) : rgb(15, 11, 9);
+      overlayMode == OverlayMode::none && (currentPage == kCodexPage || currentPage == kClaudePage)) {
+    return currentPage == kCodexPage ? rgb(7, 8, 17) : rgb(15, 11, 9);
   }
   if (!haveData ||
       ((overlayMode == OverlayMode::voice || overlayMode == OverlayMode::wifiPicker ||
@@ -1492,7 +1493,7 @@ void setScreenLocked(bool locked) {
   if (pendingAiHotspotWake) {
     pendingAiHotspotWake = false;
     appMode = DashboardAppMode::dashboard;
-    currentPage = 5;
+    currentPage = kHotspotPage;
     overlayMode = OverlayMode::none;
   }
   if (configMode) {
@@ -1602,6 +1603,11 @@ DashboardTypelessMode availableTypelessMode() {
   return dashboardTypelessMode(
       typelessUsbAvailable(), WiFi.status() == WL_CONNECTED,
       dashboardHttpLink.online && activeBridgeHost.length() > 0 && activeBridgePort > 0);
+}
+
+bool dashboardDataOnline() {
+  return haveData && (usbBridgeOnline ||
+      (WiFi.status() == WL_CONNECTED && dashboardHttpLink.online));
 }
 
 void drawBatteryStatusAt(uint16_t background, uint16_t normalColor,
@@ -1880,7 +1886,33 @@ void drawClaudeIcon(uint16_t background) {
   drawProviderBrandIcon(claude_brand_icon_rgb565);
 }
 
-void drawCompletionProviderIcon(bool claudeProvider, int8_t step) {
+void drawAntigravityCompletionIcon(int8_t step) {
+  if (step < 0 || step >= 5) return;
+  static constexpr int sizes[] = {96, 80, 64, 48, 32};
+  static const uint16_t *const frames[] = {
+      antigravity_completion_icon_96_packed, antigravity_completion_icon_80_packed,
+      antigravity_completion_icon_64_packed, antigravity_completion_icon_48_packed,
+      antigravity_completion_icon_32_packed,
+  };
+  const int size = sizes[step];
+  const uint16_t *packed = frames[step];
+  uint16_t row[96];
+  const bool previousSwap = canvas.getSwapBytes();
+  canvas.setSwapBytes(true);
+  for (int y = 0; y < size; ++y) {
+    packed = dashboardUnpackCompletionRow(packed, row, size);
+    canvas.pushImage(kDashboardRingCenterX - size / 2,
+                     kDashboardRingCenterY - size / 2 + y, size, 1, row);
+  }
+  canvas.setSwapBytes(previousSwap);
+}
+
+void drawCompletionProviderIcon(char provider, int8_t step) {
+  if (provider == kAntigravityCompletionProvider) {
+    drawAntigravityCompletionIcon(step);
+    return;
+  }
+  const bool claudeProvider = provider == 'A';
   const uint16_t *pixels = nullptr;
   int size = 0;
   switch (step) {
@@ -2419,6 +2451,7 @@ void drawVoiceOverlay() {
 }
 
 TranscriptCollection &activeTranscriptCollection() {
+  if (currentPage == kAntigravityPage) return antigravityTasks;
   return transcriptClaude ? claudeTranscripts : codexTranscripts;
 }
 
@@ -2438,12 +2471,13 @@ void drawTranscriptHeader(uint16_t accent, const String &subtitle) {
   canvas.setTextColor(rgb(255, 255, 255));
   useChinese16();
   canvas.setTextSize(0.92f);
-  canvas.drawString(transcriptClaude ? "A" : "C", 190, 72);
+  canvas.drawString(currentPage == kAntigravityPage || transcriptClaude ? "A" : "C", 190, 72);
   canvas.setTextDatum(middle_left);
   canvas.setTextColor(rgb(246, 245, 248));
   useChinese16();
   canvas.setTextSize(1.2f);
-  canvas.drawString(transcriptClaude ? "Claude" : "Codex", 214, 72);
+  canvas.drawString(currentPage == kAntigravityPage ? "Antigravity"
+                         : transcriptClaude ? "Claude" : "Codex", 214, 72);
   canvas.setTextDatum(middle_center);
   canvas.setTextColor(rgb(138, 137, 146));
   useChinese16();
@@ -2476,6 +2510,7 @@ void transcriptTextLines(const String &source, int maxWidth, String (&lines)[2])
 
 void drawTranscriptTaskRow(const TranscriptTask &task, int y, uint16_t accent,
                            uint16_t fill, uint16_t border) {
+  bool summaryOnly = currentPage == kAntigravityPage;
   canvas.fillRoundRect(55, y, 340, 64, 20, fill);
   canvas.drawRoundRect(55, y, 340, 64, 20, border);
   canvas.fillCircle(82, y + 32, 16, accent);
@@ -2483,17 +2518,17 @@ void drawTranscriptTaskRow(const TranscriptTask &task, int y, uint16_t accent,
   canvas.setTextColor(rgb(255, 255, 255));
   useChinese16();
   canvas.setTextSize(0.82f);
-  canvas.drawString(transcriptClaude ? "A" : "C", 82, y + 32);
+  canvas.drawString(summaryOnly || transcriptClaude ? "A" : "C", 82, y + 32);
   canvas.setTextDatum(middle_left);
   canvas.setTextColor(rgb(246, 243, 243));
   useChinese16();
   canvas.drawString(fitTextToWidth(task.title, 235), 108, y + 23);
   canvas.setTextColor(rgb(151, 147, 156));
   canvas.setTextSize(0.76f);
-  canvas.drawString(task.contentVisible
-                        ? String(task.messageCount) + " 条可见消息"
-                        : "对话内容保持私密",
+  canvas.drawString(summaryOnly ? "运行中" : task.contentVisible
+                        ? String(task.messageCount) + " 条可见消息" : "对话内容保持私密",
                     108, y + 45);
+  if (summaryOnly) return;
   canvas.setTextDatum(middle_center);
   canvas.setTextColor(rgb(128, 127, 136));
   canvas.setTextSize(1);
@@ -2548,7 +2583,9 @@ void drawTranscriptTyping(uint16_t accent, int centerY) {
 
 void drawTranscriptOverlay() {
   const uint16_t background = rgb(8, 9, 12);
-  const uint16_t accent = transcriptClaude ? rgb(217, 119, 87) : rgb(111, 117, 255);
+  bool summaryOnly = currentPage == kAntigravityPage;
+  const uint16_t accent = summaryOnly ? rgb(56, 201, 232)
+                             : transcriptClaude ? rgb(217, 119, 87) : rgb(111, 117, 255);
   const uint16_t assistantFill = transcriptClaude ? rgb(42, 34, 31) : rgb(36, 37, 42);
   const uint16_t userFill = rgb(10, 126, 245);
   const uint16_t border = transcriptClaude ? rgb(73, 55, 48) : rgb(56, 57, 65);
@@ -2557,7 +2594,9 @@ void drawTranscriptOverlay() {
   canvas.fillScreen(background);
 
   if (collection.taskCount == 0) {
-    drawTranscriptHeader(accent, "正在同步对话");
+    drawTranscriptHeader(accent, summaryOnly
+        ? (antigravity.active == 0 ? "暂无活动任务" : "活动任务 --") : "正在同步对话");
+    if (summaryOnly) return;
     canvas.setTextDatum(middle_center);
     canvas.setTextColor(rgb(166, 163, 174));
     useChinese16();
@@ -2565,8 +2604,8 @@ void drawTranscriptOverlay() {
     return;
   }
 
-  if (transcriptTaskIndex < 0 && collection.taskCount > 1) {
-    drawTranscriptHeader(accent, "选择运行中的任务");
+  if (summaryOnly || (transcriptTaskIndex < 0 && collection.taskCount > 1)) {
+    drawTranscriptHeader(accent, summaryOnly ? "活动任务" : "选择运行中的任务");
     for (size_t index = 0; index < collection.taskCount; ++index) {
       drawTranscriptTaskRow(collection.tasks[index], 142 + static_cast<int>(index) * 76,
                             accent, assistantFill, border);
@@ -2909,7 +2948,7 @@ void updateResultBallImuAnimation() {
 }
 
 void updateObsidianDiceShake() {
-  if (currentPage != 6 || overlayMode != OverlayMode::none ||
+  if (currentPage != kObsidianPage || overlayMode != OverlayMode::none ||
       obsidianDice.availableCount <= 0 || !M5.Imu.isEnabled()) {
     obsidianShakePreviousReady = false;
     return;
@@ -3000,9 +3039,11 @@ void drawResultsOverlay() {
 }
 
 void openTranscriptFor(bool claudeProvider, int taskIndex) {
+  if (currentPage == kAntigravityPage && !dashboardDataOnline()) return;
   transcriptClaude = claudeProvider;
   TranscriptCollection &collection = activeTranscriptCollection();
-  transcriptTaskIndex = taskIndex >= 0 ? taskIndex : collection.taskCount == 1 ? 0 : -1;
+  transcriptTaskIndex = currentPage == kAntigravityPage ? -1
+      : taskIndex >= 0 ? taskIndex : collection.taskCount == 1 ? 0 : -1;
   transcriptOffsetFromNewest = 0;
   overlayMode = OverlayMode::transcript;
   overlayUntilAt = 0;
@@ -3012,8 +3053,9 @@ void openTranscriptFor(bool claudeProvider, int taskIndex) {
 }
 
 void openTranscript() {
-  if (currentPage != 2 && currentPage != 3) return;
-  openTranscriptFor(currentPage == 3, -1);
+  if (currentPage != kCodexPage && currentPage != kClaudePage &&
+      currentPage != kAntigravityPage) return;
+  openTranscriptFor(currentPage == kClaudePage, -1);
 }
 
 void drawOverlay() {
@@ -3104,16 +3146,12 @@ void drawCompletionOverlay(uint32_t now) {
   editorialFrameAccentActive = false;
   editorialFrameBurstActive = false;
 
-  bool claudeProvider = completionProvider == 'A';
-  uint8_t backgroundR = claudeProvider ? 15 : 7;
-  uint8_t backgroundG = claudeProvider ? 11 : 8;
-  uint8_t backgroundB = claudeProvider ? 9 : 17;
-  uint8_t accentR = claudeProvider ? 217 : 95;
-  uint8_t accentG = claudeProvider ? 119 : 103;
-  uint8_t accentB = claudeProvider ? 87 : 255;
-  uint16_t background = rgb(backgroundR, backgroundG, backgroundB);
-  uint16_t track = claudeProvider ? rgb(54, 42, 37) : rgb(34, 37, 57);
-  uint16_t accent = rgb(accentR, accentG, accentB);
+  auto palette = dashboardCompletionPalette(completionProvider);
+  auto bg = palette.background;
+  auto providerColor = palette.accent;
+  uint16_t background = rgb(bg.red, bg.green, bg.blue);
+  uint16_t track = rgb(palette.track.red, palette.track.green, palette.track.blue);
+  uint16_t accent = rgb(providerColor.red, providerColor.green, providerColor.blue);
 
   canvas.fillScreen(background);
   canvas.fillArc(kDashboardRingCenterX, kDashboardRingCenterY,
@@ -3125,14 +3163,14 @@ void drawCompletionOverlay(uint32_t now) {
                    -90, -90 + frame.ringDegrees, accent);
   }
 
-  drawCompletionProviderIcon(claudeProvider, frame.providerIconStep);
+  drawCompletionProviderIcon(completionProvider, frame.providerIconStep);
 
   if (frame.successRadius <= 0) return;
   uint16_t burstColor = completionMixedColor(
-      backgroundR, backgroundG, backgroundB,
-      accentR, accentG, accentB, frame.intensityPercent);
+      bg.red, bg.green, bg.blue,
+      providerColor.red, providerColor.green, providerColor.blue, frame.intensityPercent);
   uint16_t checkColor = completionMixedColor(
-      backgroundR, backgroundG, backgroundB,
+      bg.red, bg.green, bg.blue,
       255, 255, 255, frame.intensityPercent);
   if (frame.successRadius >= kDashboardCompletionFullRadius) {
     canvas.fillScreen(burstColor);
@@ -3144,7 +3182,22 @@ void drawCompletionOverlay(uint32_t now) {
 }
 
 void updateCompletionAnimation() {
-  if (!completionAnimationRunning) return;
+  if (!completionBaselineReady || !dashboardDataOnline() || screenLocked ||
+      appMode != DashboardAppMode::dashboard) {
+    antigravityCompletions.pending = 0;
+    deferredProviderCompletionCount = 0;
+  }
+  if (!completionAnimationRunning) {
+    if (deferredProviderCompletionCount > 0) {
+      startCompletionAnimation(deferredProviderCompletion.provider,
+                               dashboardResultSource(deferredProviderCompletion),
+                               deferredProviderCompletionCount);
+      deferredProviderCompletionCount = 0;
+    } else if (antigravityCompletions.take()) {
+      startCompletionAnimation(kAntigravityCompletionProvider, "本机", 1);
+    }
+    return;
+  }
   uint32_t now = millis();
   if (!completionAnimationActive(now)) {
     completionAnimationRunning = false;
@@ -3267,7 +3320,7 @@ void drawEditorialHero(const String &value, int x, int y, int maxWidth,
 
 void drawEditorialMetricPill(int x, const String &label, int64_t rawValue,
                              bool filled, uint16_t accent, uint16_t background,
-                             uint16_t ink, uint16_t yellow) {
+                             uint16_t ink, uint16_t yellow, bool available = true) {
   constexpr int y = 282;
   constexpr int width = 175;
   constexpr int height = 50;
@@ -3284,8 +3337,8 @@ void drawEditorialMetricPill(int x, const String &label, int64_t rawValue,
   useEditorialMicro14();
   canvas.drawString(label, x + 103, y + 16);
   canvas.setTextColor(valueColor);
-  String value = formatChineseCountNumber(rawValue);
-  if (countUsesChineseHundredMillions(rawValue)) {
+  String value = available ? formatChineseCountNumber(rawValue) : "--";
+  if (available && countUsesChineseHundredMillions(rawValue)) {
     value += "亿";
   }
   useEditorialBold18();
@@ -3655,7 +3708,8 @@ void drawProviderResetArrow(int centerX, int centerY, uint16_t color) {
 
 void drawProviderEditorialFooter(const CodexData &provider, int resetMinutes,
                                  uint16_t accent,
-                                 uint16_t background, uint16_t ink) {
+                                 uint16_t background, uint16_t ink,
+                                 bool available = true, bool antigravityProvider = false) {
   fillAntialiasedCapsule(kEditorialFooterX, kEditorialFooterY,
                          kEditorialFooterWidth, kEditorialFooterHeight, ink);
   canvas.fillCircle(kEditorialFooterX + 28,
@@ -3664,9 +3718,15 @@ void drawProviderEditorialFooter(const CodexData &provider, int resetMinutes,
   String firstLine;
   String secondLine;
   bool showResetArrow = false;
-  if (provider.active > 0) {
+  if (!available) {
+    firstLine = "等待连接";
+    secondLine = "无实时数据";
+  } else if (provider.active > 0) {
     firstLine = String(provider.active) + " 个活动任务";
     secondLine = "轻触图标查看详情";
+  } else if (antigravityProvider) {
+    firstLine = antigravitySynced ? "活动任务" : "待同步";
+    secondLine = provider.active == 0 ? "暂无活动任务" : "--";
   } else if (provider.waiting > 0) {
     firstLine = String(provider.waiting) + " 个任务等待确认";
     secondLine = provider.firstTitle.length() > 0
@@ -3709,22 +3769,32 @@ void drawProviderEditorialFooter(const CodexData &provider, int resetMinutes,
   canvas.drawString(secondLine, kEditorialFooterX + 129, kEditorialFooterY + 37);
 }
 
-void drawProviderEditorialPage(CodexData &provider, bool claudeProvider) {
+void drawProviderEditorialPage(CodexData &provider, bool claudeProvider,
+                               bool antigravityProvider = false) {
+  bool dataOnline = !antigravityProvider || dashboardDataOnline();
   const uint16_t background = editorialPaperColor();
   const uint16_t ink = rgb(5, 5, 5);
   const uint16_t yellow = rgb(255, 196, 0);
-  const uint16_t accent = claudeProvider ? rgb(226, 122, 86) : rgb(95, 103, 255);
-  bool showWeek = claudeProvider || provider.weekUsedPercent >= 0;
+  const uint16_t accent = antigravityProvider ? rgb(56, 201, 232)
+                             : claudeProvider ? rgb(226, 122, 86) : rgb(95, 103, 255);
+  bool showWeek = antigravityProvider || claudeProvider || provider.weekUsedPercent >= 0;
   int mainUsedPercent = showWeek ? provider.weekUsedPercent : provider.shortUsedPercent;
-  int mainPercent = dashboardRemainingPercent(mainUsedPercent);
+  int mainPercent = dataOnline ? dashboardRemainingPercent(mainUsedPercent) : -1;
   int mainReset = showWeek ? provider.weekResetInMin : provider.shortResetInMin;
   String mainLabel = showWeek ? "本周剩余额度" : "五小时剩余额度";
+  if (antigravityProvider) {
+    mainLabel = dataOnline && antigravityQuotaStale
+        ? "Gemini 7天剩余 · 旧数据" : "Gemini 7天剩余";
+  }
 
   markRenderDiagnostic(201, currentPage);
   drawEditorialBackdrop(accent);
   markRenderDiagnostic(202, currentPage);
-  drawEditorialHeader(claudeProvider ? "Claude" : "Codex",
-                      providerEditorialStatus(provider), ink);
+  const char *providerName = antigravityProvider ? "Antigravity" :
+      (claudeProvider ? "Claude" : "Codex");
+  String status = dataOnline ? providerEditorialStatus(provider) : "离线";
+  if (dataOnline && antigravityProvider && provider.active < 0) status = "待同步";
+  drawEditorialHeader(providerName, status, ink);
   markRenderDiagnostic(203, currentPage);
   drawProviderQuotaHero(mainPercent, ink);
   markRenderDiagnostic(204, currentPage);
@@ -3734,7 +3804,9 @@ void drawProviderEditorialPage(CodexData &provider, bool claudeProvider) {
   useEditorialMicro14();
   canvas.drawString(mainLabel, 58, 260);
 
-  if (claudeProvider) {
+  if (antigravityProvider) {
+    drawProviderBrandIcon(antigravity_brand_icon_rgb565);
+  } else if (claudeProvider) {
     drawClaudeIcon(accent);
   } else {
     drawCodexIcon(accent);
@@ -3742,12 +3814,15 @@ void drawProviderEditorialPage(CodexData &provider, bool claudeProvider) {
   markRenderDiagnostic(205, currentPage);
 
   drawEditorialMetricPill(52, "今日用量", provider.todayTokens,
-                          true, accent, background, ink, yellow);
+                          true, accent, background, ink, yellow,
+                          dataOnline && (!antigravityProvider || provider.todayTokens >= 0));
   drawEditorialMetricPill(225, "累计", provider.lifetimeTokens,
-                          false, accent, background, ink, yellow);
+                          false, accent, background, ink, yellow,
+                          dataOnline && (!antigravityProvider || provider.lifetimeTokens >= 0));
   markRenderDiagnostic(206, currentPage);
+  if (!dataOnline) mainReset = -1;
   drawProviderEditorialFooter(provider, mainReset, accent,
-                              background, ink);
+                              background, ink, dataOnline, antigravityProvider);
   markRenderDiagnostic(207, currentPage);
 }
 
@@ -4503,17 +4578,19 @@ void renderCurrentPage(uint32_t now, uint16_t background) {
   markRenderDiagnostic(120, currentPage);
   if (!haveData) {
     drawConnectingPage();
-  } else if (currentPage == 0) {
+  } else if (currentPage == kClockPage) {
     drawClockPage();
-  } else if (currentPage == 1) {
+  } else if (currentPage == kFocusPage) {
     drawFocusPage();
-  } else if (currentPage == 2) {
+  } else if (currentPage == kCodexPage) {
     drawCodexPage();
-  } else if (currentPage == 3) {
+  } else if (currentPage == kClaudePage) {
     drawClaudePage();
-  } else if (currentPage == 4) {
+  } else if (currentPage == kAntigravityPage) {
+    drawProviderEditorialPage(antigravity, false, true);
+  } else if (currentPage == kTypelessPage) {
     drawVoiceOverlay();
-  } else if (currentPage == 5) {
+  } else if (currentPage == kHotspotPage) {
     drawAIHotspotPage();
   } else {
     drawObsidianDicePage();
@@ -4858,13 +4935,14 @@ void updateLimitSlot(int &percentSlot, int &resetSlot, JsonObject limit, int64_t
   resetSlot = resetsAt > serverTime ? static_cast<int>((resetsAt - serverTime + 59) / 60) : -1;
 }
 
-void applyTranscriptState(JsonObject source, TranscriptCollection &destination) {
+void applyTranscriptState(JsonObject source, TranscriptCollection &destination,
+                          const char *field = "transcripts") {
   destination.taskCount = 0;
   for (size_t taskIndex = 0; taskIndex < kMaxTranscriptTasks; ++taskIndex) {
     destination.tasks[taskIndex] = TranscriptTask();
   }
 
-  JsonArray tasks = source["transcripts"].as<JsonArray>();
+  JsonArray tasks = source[field].as<JsonArray>();
   if (tasks.isNull()) return;
   for (JsonObject taskSource : tasks) {
     if (destination.taskCount >= kMaxTranscriptTasks) break;
@@ -4959,7 +5037,14 @@ bool updateCompletionResults() {
     return false;
   }
   if (newest != nullptr) {
-    startCompletionAnimation(newest->provider, dashboardResultSource(*newest), newCount);
+    if (completionAnimationRunning && completionProvider == kAntigravityCompletionProvider) {
+      // Let the current checkmark finish before another provider takes the screen.
+      deferredProviderCompletion = *newest;
+      deferredProviderCompletionCount += newCount;
+    } else {
+      deferredProviderCompletionCount = 0;
+      startCompletionAnimation(newest->provider, dashboardResultSource(*newest), newCount);
+    }
     return true;
   }
   return false;
@@ -4970,11 +5055,14 @@ bool applyDashboardState(JsonDocument &doc) {
   CodexData oldCodex = codex;
   AIHotspotData oldAiHotspot = aiHotspot;
   bool hadData = haveData;
+  bool liveCompletionBaseline = dashboardLiveEventBaseline(
+      hadData, dashboardDataOnline(), lastStateAppliedAt, millis(), kCompletionStateGapMs);
   int previousStopwatchNow = currentStopwatchElapsed();
   int previousCountdownNow = currentCountdownRemaining();
-  if (hadData && lastStateAppliedAt != 0 &&
-      static_cast<uint32_t>(millis() - lastStateAppliedAt) > kCompletionStateGapMs) {
+  if (!liveCompletionBaseline) {
     completionBaselineReady = false;
+    antigravityCompletions.pending = 0;
+    deferredProviderCompletionCount = 0;
   }
 
   JsonObject t = doc["ticktick"];
@@ -5106,6 +5194,21 @@ bool applyDashboardState(JsonDocument &doc) {
   claude.firstStatus = "";
   applyTranscriptState(a, claudeTranscripts);
 
+  JsonObject ag = doc["antigravity"];
+  antigravitySynced = !ag.isNull() && ag.size() > 0;
+  antigravity.connected = antigravitySynced;
+  antigravityQuotaStale = ag["quota_stale"] | false;
+  antigravity.weekUsedPercent = ag["week_used_percent"] | -1;
+  antigravity.todayTokens = ag["today_tokens"] | -1LL;
+  antigravity.lifetimeTokens = ag["lifetime_tokens"] | -1LL;
+  antigravity.active = ag["active_count"] | -1;
+  applyTranscriptState(ag, antigravityTasks, "tasks");
+  for (uint64_t sequence : ag["completion_sequences"].as<JsonArray>()) {
+    antigravityCompletions.observe(
+        sequence, completionBaselineReady && liveCompletionBaseline && !screenLocked &&
+                      appMode == DashboardAppMode::dashboard);
+  }
+
   JsonObject u = doc["ai_usage"];
   aiUsage.connected = u["connected"] | false;
   aiUsage.complete = u["complete"] | false;
@@ -5167,7 +5270,7 @@ bool applyDashboardState(JsonDocument &doc) {
     if (screenLocked) {
       pendingAiHotspotWake = true;
     } else {
-      currentPage = 5;
+      currentPage = kHotspotPage;
       overlayMode = OverlayMode::none;
     }
   }
@@ -5630,7 +5733,7 @@ void performTickTickAction(const String &action) {
 
 void performAIHotspotAction(const String &action) {
   requireHighPerformance();
-  currentPage = 5;
+  currentPage = kHotspotPage;
   overlayMode = OverlayMode::none;
   stopTonePattern();
   startVibration(action == "open" ? 80 : 60, action == "open" ? 55 : 35);
@@ -5645,7 +5748,7 @@ void performAIHotspotAction(const String &action) {
 
 void performObsidianAction(const String &action) {
   requireHighPerformance();
-  currentPage = 6;
+  currentPage = kObsidianPage;
   overlayMode = OverlayMode::none;
   startVibration(action == "roll" ? 125 : 130, action == "roll" ? 90 : 90);
   String wireAction = action == "open" ? "obsidian-open" : "obsidian-roll";
@@ -5886,6 +5989,9 @@ void updateBridgeDiscovery() {
 
 void resetBridgeForNetworkChange() {
   dashboardHttpLink = {};
+  completionBaselineReady = false;
+  antigravityCompletions.pending = 0;
+  deferredProviderCompletionCount = 0;
   haveData = false;
   completionFetchPending = false;
   activeTokenSlot = -1;
@@ -6045,7 +6151,7 @@ bool requestWifiProfile(int profile) {
 }
 
 void changePage(int delta) {
-  int nextPage = (currentPage + delta + pageCount) % pageCount;
+  int nextPage = dashboardNextPage(currentPage, delta);
   if (nextPage == currentPage) return;
   markRenderDiagnostic(100, nextPage);
   requireHighPerformance();
@@ -6148,19 +6254,19 @@ void finishTouchGesture(const m5::touch_detail_t &touch) {
   DashboardGesture finishedGesture = activeGesture;
   int designX = touch.base_x - displayFrameOffsetX() - designFrameOffset();
   int designY = touch.base_y - displayFrameOffsetY() - designFrameOffset();
-  DashboardFocusTouchTarget focusTarget = currentPage == 1
+  DashboardFocusTouchTarget focusTarget = currentPage == kFocusPage
                                               ? dashboardFocusTouchTarget(designX, designY)
                                               : DashboardFocusTouchTarget::none;
   bool focusShortcutTap =
       focusTarget != DashboardFocusTouchTarget::none &&
       dashboardFocusTapAccepted(touch.distanceX(), touch.distanceY());
-  DashboardClockTouchTarget clockTarget = currentPage == 0
+  DashboardClockTouchTarget clockTarget = currentPage == kClockPage
                                               ? dashboardClockTouchTarget(designX, designY)
                                               : DashboardClockTouchTarget::none;
   bool clockShortcutTap =
       clockTarget != DashboardClockTouchTarget::none &&
       dashboardClockTapAccepted(touch.distanceX(), touch.distanceY());
-  bool featureTap = (currentPage == 5 || currentPage == 6) &&
+  bool featureTap = (currentPage == kHotspotPage || currentPage == kObsidianPage) &&
                     dashboardFeatureTapAccepted(
                         finishedGesture, touch.distanceX(), touch.distanceY());
   bool ordinaryTap = finishedGesture == DashboardGesture::none &&
@@ -6202,7 +6308,7 @@ void finishTouchGesture(const m5::touch_detail_t &touch) {
     }
     drawCurrentPage();
   } else if (ordinaryTap || featureTap) {
-    if (currentPage == 5) {
+    if (currentPage == kHotspotPage) {
       DashboardFeatureTouchTarget target =
           dashboardAIHotspotTouchTarget(designX, designY);
       if (aiHotspot.active && target != DashboardFeatureTouchTarget::none) {
@@ -6214,7 +6320,7 @@ void finishTouchGesture(const m5::touch_detail_t &touch) {
         return;
       }
     }
-    if (currentPage == 6) {
+    if (currentPage == kObsidianPage) {
       DashboardFeatureTouchTarget target =
           dashboardFeatureTouchTarget(designX, designY, true);
       if (target != DashboardFeatureTouchTarget::none &&
@@ -6227,14 +6333,15 @@ void finishTouchGesture(const m5::touch_detail_t &touch) {
         return;
       }
     }
-    if (currentPage == 4 && dashboardVoiceTouchTarget(designX, designY)) {
+    if (currentPage == kTypelessPage && dashboardVoiceTouchTarget(designX, designY)) {
       activeGesture = DashboardGesture::none;
       touchPending = false;
       toggleVoiceSession();
       return;
     }
-    bool running = currentPage == 2 ? codex.active > 0
-                                    : currentPage == 3 ? claude.active > 0 : false;
+    bool running = currentPage == kCodexPage ? codex.active > 0
+                 : currentPage == kClaudePage ? claude.active > 0
+                 : currentPage == kAntigravityPage && antigravity.active > 0;
     if (running && dashboardPointInExpandedRect(
                        designX, designY, kCenterIconX, kCenterIconY,
                        kCenterIconSize, kCenterIconSize,
@@ -6296,7 +6403,7 @@ void updateTouchInteraction(const m5::touch_detail_t &touch) {
           }
           if (items[index].provider == 'F') {
             overlayMode = OverlayMode::none;
-            currentPage = 1;
+            currentPage = kFocusPage;
             startVibration(60, 30);
             drawCurrentPage();
           } else {
@@ -6356,7 +6463,8 @@ void updateTouchInteraction(const m5::touch_detail_t &touch) {
         return;
       }
 
-      if (isTap && transcriptTaskIndex < 0 && collection.taskCount > 1 &&
+      if (currentPage != kAntigravityPage &&
+          isTap && transcriptTaskIndex < 0 && collection.taskCount > 1 &&
           designX >= 55 && designX <= 395) {
         for (size_t index = 0; index < collection.taskCount; ++index) {
           int rowY = 142 + static_cast<int>(index) * 76;
@@ -6427,25 +6535,25 @@ void updateTouchInteraction(const m5::touch_detail_t &touch) {
 
   if (touchPending && activeGesture == DashboardGesture::none) {
     int gestureThreshold = kGestureLockThreshold;
-    if (currentPage == 0) {
+    if (currentPage == kClockPage) {
       int designX = touch.base_x - displayFrameOffsetX() - designFrameOffset();
       int designY = touch.base_y - displayFrameOffsetY() - designFrameOffset();
       if (dashboardClockTouchTarget(designX, designY) !=
           DashboardClockTouchTarget::none) {
         gestureThreshold = kClockActionTapSlop + 1;
       }
-    } else if (currentPage == 1) {
+    } else if (currentPage == kFocusPage) {
       int designX = touch.base_x - displayFrameOffsetX() - designFrameOffset();
       int designY = touch.base_y - displayFrameOffsetY() - designFrameOffset();
       if (dashboardFocusTouchTarget(designX, designY) !=
           DashboardFocusTouchTarget::none) {
         gestureThreshold = kFocusActionTapSlop + 1;
       }
-    } else if (currentPage == 5 || currentPage == 6) {
+    } else if (currentPage == kHotspotPage || currentPage == kObsidianPage) {
       int designX = touch.base_x - displayFrameOffsetX() - designFrameOffset();
       int designY = touch.base_y - displayFrameOffsetY() - designFrameOffset();
       DashboardFeatureTouchTarget target =
-          currentPage == 5
+          currentPage == kHotspotPage
               ? dashboardAIHotspotTouchTarget(designX, designY)
               : dashboardFeatureTouchTarget(designX, designY, true);
       if (target != DashboardFeatureTouchTarget::none) {
@@ -7051,7 +7159,7 @@ void updateVoiceAudio() {
       return;
     }
     if (!screenLocked && appMode == DashboardAppMode::dashboard &&
-        currentPage == 4) {
+        currentPage == kTypelessPage) {
       drawCurrentPage();
     }
   }
@@ -7139,10 +7247,10 @@ void setup() {
   bootResetReason = static_cast<uint8_t>(esp_reset_reason());
   if (renderDiagnosticMagic == kRenderDiagnosticMagic) {
     previousRenderDiagnosticStage = renderDiagnosticStage;
-    previousRenderDiagnosticPage = renderDiagnosticPage <= 7 ? renderDiagnosticPage : 7;
+    previousRenderDiagnosticPage = renderDiagnosticPage <= pageCount ? renderDiagnosticPage : pageCount;
   } else {
     previousRenderDiagnosticStage = 0;
-    previousRenderDiagnosticPage = 7;
+    previousRenderDiagnosticPage = pageCount;
   }
   markRenderDiagnostic(1);
   bool shouldOpenSavedWifiPicker = openWifiPickerAfterRestart;
@@ -7256,7 +7364,7 @@ void loop() {
   updateDevicePower();
   bool focusTimerNeedsRealtimeCpu =
       !screenLocked && appMode == DashboardAppMode::dashboard &&
-      currentPage == 1 && overlayMode == OverlayMode::none &&
+      currentPage == kFocusPage && overlayMode == OverlayMode::none &&
       !completionAnimationRunning &&
       (timerRunning(ticktick.stopwatchState) ||
        timerRunning(ticktick.countdownState));
@@ -7449,7 +7557,7 @@ void loop() {
     drawCurrentPage();
   }
   if (powerStatusNeedsRedraw && haveData &&
-      appMode == DashboardAppMode::dashboard && currentPage == 0 &&
+      appMode == DashboardAppMode::dashboard && currentPage == kClockPage &&
       overlayMode == OverlayMode::none && !completionAnimationRunning &&
       !touchPending) {
     drawCurrentPage();
@@ -7502,11 +7610,11 @@ void loop() {
     // immediately because they replace the base clock surface.
     bool deferClockStateRedraw =
         hadDataBeforeFetch && haveData &&
-        appMode == DashboardAppMode::dashboard && currentPage == 0 &&
+        appMode == DashboardAppMode::dashboard && currentPage == kClockPage &&
         overlayMode == OverlayMode::none && !completionAnimationRunning;
     bool deferRunningFocusStateRedraw =
         hadDataBeforeFetch && haveData &&
-        appMode == DashboardAppMode::dashboard && currentPage == 1 &&
+        appMode == DashboardAppMode::dashboard && currentPage == kFocusPage &&
         overlayMode == OverlayMode::none && !completionAnimationRunning &&
         !focusPageNeedsFullRedraw &&
         (timerRunning(ticktick.stopwatchState) ||

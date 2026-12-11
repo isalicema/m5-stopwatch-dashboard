@@ -8,6 +8,7 @@ USB 烧录，再接入 Mac Bridge。[报告问题或分享体验](https://github
 - TickTick 专注：A 键控制正计时，B 键控制 25 分钟倒计时。
 - Codex：显示活动、等待、错误、额度窗口和 Token 用量。
 - Claude：显示活动、额度窗口和 Token 用量。
+- Antigravity：显示 Gemini 7 天剩余额度、今日与累计 Token，以及活动任务摘要。
 - AI 热点尖叫：筛选官方 AI 新闻源，新热点到达时切页提示，并使用扬声器与振动马达提醒。
 - Obsidian 掷骰子：从明确授权的 Markdown 根目录随机抽一篇笔记并在 Obsidian 中打开。
 - 时钟总览：时间、日期、天气、电量、TickTick 今日累计专注分钟，以及当天全部 Coding AI 的
@@ -81,7 +82,8 @@ AI 用量是**可选增强项**。安装并运行
 最多扫描约 95 天本地 Claude 日志，因此 Claude 的“累计”是可回溯累计，不冒充账号创建
 以来的绝对终身总量。
 来源是 `api-usage-board` 已归一化的 Claude Code、Codex、Kimi Code、DeepSeek、OpenRouter
-和 Grok；Cursor 与 Antigravity 目前没有 Token 序列，因此不进入总量。首屏采用
+和 Grok；首屏总量暂不包含 Cursor 与 Antigravity，Antigravity 页独立读取该渠道的数据。
+首屏采用
 `today.total`，即 input + output + cache read + cache write 的总处理量，同时 Bridge 保留
 `today.auth`（不含 cache）和各 Provider 明细。来源不完整时首屏显示 `AI--`，不会把部分
 数据冒充完整总量；Grok 当天有数据时因其日志是近似口径，数值前显示 `~`。
@@ -93,6 +95,10 @@ analytics 记录，需要在 `api-usage-board` 侧排除重复渠道，手表端
 缺失的是首页跨 Provider 总量、Claude Token/额度增强数据，以及 Kimi Code、DeepSeek、
 OpenRouter、Grok 的汇总。首屏会显示 `AI--`，不会把局部数据冒充完整总量。若不需要这些
 增强项，可在本机 `config.json` 中设置 `ai_usage.enabled: false`，避免无意义的连接重试。
+
+Antigravity 页读取 Usage Monitor 的 Gemini 7 天配额与 Antigravity 渠道 Token 历史；
+缓存配额标为「旧数据」，无法取得的字段显示 `--`。桌面版与 CLI 的活动任务仅从本机
+摘要中读取，图标可打开最近最多三项顶层任务，不发送对话正文。累计值沿用看板的历史窗口。
 
 TickTick Focus Bridge 只提供当前正计时和倒计时状态，没有今日汇总字段。Dashboard Bridge
 因此按两个计时器的进度增量维护按日台账，并持久化到 `ticktick.daily_state_path`；首页显示
@@ -158,15 +164,21 @@ JSONL：`tool_use`、`pause_turn` 和 `max_tokens` 仍视为工作中，thinking
 其成功或失败不会影响手表动画。仅在明确需要旧式 Stop Hook 时，才把
 `claude.completion_source` 设置为 `hook` 并运行 `python3 scripts/install.py --claude-hook`。
 
+Antigravity 桌面版和 CLI 共用 [Antigravity 生命周期 Hook](https://antigravity.google/docs/hooks/#stop)。
+在已更新 Bridge 和手表固件后，用 `python3 scripts/install.py --antigravity-hook` 注册。
+桌面版和 CLI 从同一份全局配置加载 Hook。顶层任务正常结束且后台工作已收尾时，手表会
+播放一次青蓝色对勾动画。同一会话可以逐轮触发。Hook 仅向 Bridge 提交用于去重的标识
+和完成时间。
+
 完成 Hook 会先通过带 Dashboard Token 的本机 HTTP 接口原子合并一条无正文凭据，再向已认证
 的手表发送不含 Token、标题或对话的 UDP 状态变化信标；USB 在线时还会直接推送一次新快照。
 手表收到信标后只额外拉取一次正常鉴权状态，信标丢失则由原有 2 秒轮询兜底。因此动画无需
 依靠 AI 活跃期间的高频轮询，长期运行 Codex/Claude 也不会持续增加手表通信耗电。
 
-StopWatch 插着 USB 时不会长期占用系统默认输入。只有从第 5 页开始 Typeless 听写时，
+StopWatch 插着 USB 时不会长期占用系统默认输入。只有从第 6 页开始 Typeless 听写时，
 Bridge 才会记住当前麦克风并临时切换到 `M5 StopWatch Mic`（兼容早期名称
 `TinyUSB UAC1`）；手表结束听写或启动失败后会恢复原输入设备。通过键盘或其他方式启动
-Typeless 时，仍使用 Mac 原本的默认麦克风。未插 USB 但 Wi-Fi Bridge 在线时，第 5 页会
+Typeless 时，仍使用 Mac 原本的默认麦克风。未插 USB 但 Wi-Fi Bridge 在线时，第 6 页会
 降级为 `MAC MIC` 遥控模式：只发送 Typeless 启停快捷键，不切换输入设备，直接使用电脑
 当前的默认麦克风。
 
@@ -245,7 +257,7 @@ HTTP OTA 是 Bridge 辅助的后续升级通道，不替代 USB 首次烧录和�
   为数据设备时，保留长按进入 Download Mode 的入口。
 - 短按熄屏会快速淡出并轻震；真关机与冷启动分别显示独立的 `SHUTTING DOWN` 和
   `STARTING` 动画，避免把熄屏误认为关机。
-- 左右滑动：切换时钟、TickTick 专注、Codex、Claude、Typeless、AI 热点和 Obsidian 七页。
+- 左右滑动：切换时钟、TickTick 专注、Codex、Claude、Antigravity、Typeless、AI 热点和 Obsidian 八页。
 - A 单击：正计时开始 / 暂停 / 继续。
 - A 双击：结束正计时并保留本次用时显示。
 - B 单击：25 分钟倒计时开始 / 暂停 / 继续。
@@ -256,15 +268,15 @@ HTTP OTA 是 Bridge 辅助的后续升级通道，不替代 USB 首次烧录和�
 - A+B 长按 2.5 秒：进入配网。
 - 触摸左侧 `2/5` 纵向滑动：调节亮度；右侧 `2/5`：调节提示音量；中间 `1/5` 为
   纵向调节安全区，但仍可左右滑动翻页。
-- 第 6 页：`知道了` 清除当前热点，`打开` 在 Mac 上打开来源文章。
-- 熄屏期间收到新的 AI 热点时仍会播放尖叫并震动；下一次短按唤醒自动进入第 6 页。
-- 第 7 页：`打开文档` 在 Obsidian 中打开抽中的笔记，`再摇` 随机下一篇；在该页晃动
+- 第 7 页：`知道了` 清除当前热点，`打开` 在 Mac 上打开来源文章。
+- 熄屏期间收到新的 AI 热点时仍会播放尖叫并震动；下一次短按唤醒自动进入第 7 页。
+- 第 8 页：`打开文档` 在 Obsidian 中打开抽中的笔记，`再摇` 随机下一篇；在该页晃动
   StopWatch 也会触发抽签，并有 900 ms 防连触间隔。
 
 正计时与倒计时互斥：启动或继续其中一个时，若另一个正在运行，会先暂停另一个。
 任意 A/B 专注操作都会自动切换到第二页提供反馈。
 
-原来绑定 B 键的 Typeless 麦克风入口已让位给倒计时；在第 5 页轻触中央麦克风区域，
+原来绑定 B 键的 Typeless 麦克风入口已让位给倒计时；在第 6 页轻触中央麦克风区域，
 即可开始或停止 Typeless。物理 USB、TinyUSB 音频和 USB Bridge 均在线时使用 `USB MIC`：
 StopWatch 提供真实 48 kHz 麦克风、波形和峰值；USB 不可用但已鉴权的 Wi-Fi Bridge 在线时
 使用 `MAC MIC`：仅遥控 Typeless，保留 Mac 当前默认输入，不伪造手表波形。两种模式都在
@@ -285,12 +297,13 @@ USB 会话中拔线会主动结束当前听写；M5 麦克风只在这段会话�
 - 第 2 页：TickTick 双计时卡片。左侧 A 为正计时，右侧 B 为 25 分钟倒计时。
 - 第 3 页：Codex 仪表盘与动态中心图标。
 - 第 4 页：Claude 仪表盘与动态中心图标。
-- 第 5 页：Typeless 双模式；USB 时使用手表麦克风并显示真实波形，拔线时经 Wi-Fi 遥控
+- 第 5 页：Antigravity 额度与 Token 用量；轻触图标查看活动任务摘要。
+- 第 6 页：Typeless 双模式；USB 时使用手表麦克风并显示真实波形，拔线时经 Wi-Fi 遥控
   Typeless 使用 Mac 麦克风；轻触中央开始/停止。
-- 第 6 页：AI 热点尖叫。新文章自动成为当前热点；声音和振动提醒后可确认或打开。
-- 第 7 页：Obsidian 幸运笔记。显示可抽数量、标题和来源文件夹，支持触摸或晃动再摇。
+- 第 7 页：AI 热点尖叫。新文章自动成为当前热点；声音和振动提醒后可确认或打开。
+- 第 8 页：Obsidian 幸运笔记。显示可抽数量、标题和来源文件夹，支持触摸或晃动再摇。
 
-七屏属于 Dashboard；Stopwatch 与 Timer 是程序选择器中的另外两个独立 App。
+八屏属于 Dashboard；Stopwatch 与 Timer 是程序选择器中的另外两个独立 App。
 
 ## USB 动作协议
 
@@ -330,9 +343,9 @@ Python 和独立 C++ 测试可以在无设备时完成；PlatformIO 完整编译
 - M5 到 Mac 的接口（包括 HTTP OTA）只适合可信局域网或物理 USB。
 - `MAC MIC` 依赖手表和 Mac 位于可互访的同一 Wi-Fi，且 Mac Bridge 正在运行；该模式不会
   将 Mac 麦克风峰值回传给手表，因此页面明确显示输入来源而不伪造音量波形。
-- B 键已经专用于倒计时，Typeless 改用第 5 页触摸开关。
+- B 键已经专用于倒计时，Typeless 改用第 6 页触摸开关。
 - 熄屏时 AI 新闻轮询继续依赖 Bridge 和可用的 USB/Wi-Fi 链路；新尖叫会播放声音并震动，
-  但不会擅自点亮 AMOLED。用户下一次短按唤醒时才自动进入第 6 页。
+  但不会擅自点亮 AMOLED。用户下一次短按唤醒时才自动进入第 7 页。
 - AI 热点依赖 Codex Resets、AIHOT 与官方 Feed 的可用性；单个来源失败不会把其他来源
   判为离线。AIHOT 热度和摘要只是判断输入，没有官方原文的第三方热点不会直接升级为尖叫。
 - Obsidian 只扫描配置中明确授权的 Markdown 根目录；默认不进入 Alice Writing。

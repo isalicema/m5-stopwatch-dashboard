@@ -39,6 +39,61 @@ inline uint8_t dashboardClaudeScalePercent(size_t frame) {
 constexpr uint32_t kDashboardCompletionFullHoldUntilMs = 2200;
 constexpr uint32_t kDashboardCompletionDurationMs = 2600;
 
+constexpr char kAntigravityCompletionProvider = 'G';
+
+struct DashboardCompletionRgb {
+  uint8_t red;
+  uint8_t green;
+  uint8_t blue;
+};
+
+struct DashboardCompletionPalette {
+  DashboardCompletionRgb background;
+  DashboardCompletionRgb accent;
+  DashboardCompletionRgb track;
+};
+
+inline DashboardCompletionPalette dashboardCompletionPalette(char provider) {
+  if (provider == kAntigravityCompletionProvider) {
+    return {{7, 16, 21}, {56, 201, 232}, {32, 52, 60}};
+  }
+  if (provider == 'A') return {{15, 11, 9}, {217, 119, 87}, {54, 42, 37}};
+  return {{7, 8, 17}, {95, 103, 255}, {34, 37, 57}};
+}
+
+inline const uint16_t *dashboardUnpackCompletionRow(
+    const uint16_t *packed, uint16_t *row, size_t width) {
+  size_t column = 0;
+  while (column < width) {
+    const uint16_t control = *packed++;
+    const size_t count = control & 0x7FFF;
+    if (control & 0x8000) {
+      const uint16_t color = *packed++;
+      for (size_t index = 0; index < count; ++index) row[column++] = color;
+    } else {
+      for (size_t index = 0; index < count; ++index) row[column++] = *packed++;
+    }
+  }
+  return packed;
+}
+
+struct DashboardAntigravityCompletions {
+  uint64_t newest = 0;
+  size_t pending = 0;
+
+  void observe(uint64_t sequence, bool live) {
+    if (sequence <= newest) return;
+    newest = sequence;
+    if (live) ++pending;
+  }
+
+  bool take() {
+    if (pending == 0) return false;
+    --pending;
+    return true;
+  }
+};
+
 struct DashboardCompletionAnimationFrame {
   bool visible = false;
   uint16_t ringDegrees = 0;

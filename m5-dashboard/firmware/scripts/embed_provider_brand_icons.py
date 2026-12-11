@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from itertools import groupby
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -51,8 +52,28 @@ def rgb565_pixels(
     flattened = Image.alpha_composite(base, foreground).convert("RGB")
     return [
         ((red & 0xF8) << 8) | ((green & 0xFC) << 3) | (blue >> 3)
-        for red, green, blue in flattened.get_flattened_data()
+        for red, green, blue in flattened.getdata()
     ]
+
+
+def pack_rgb565_rows(pixels: list[int], size: int) -> list[int]:
+    """Encode row-local runs and literal pixels for scanline decoding."""
+    packed = []
+    for y in range(size):
+        literal = []
+        row = pixels[y * size : (y + 1) * size]
+        for color, run in groupby(row):
+            count = len(list(run))
+            if count < 3:
+                literal.extend([color] * count)
+                continue
+            if literal:
+                packed.extend([len(literal), *literal])
+                literal.clear()
+            packed.extend([0x8000 | count, color])
+        if literal:
+            packed.extend([len(literal), *literal])
+    return packed
 
 
 def array_source(name: str, data: list[int]) -> str:
@@ -99,7 +120,7 @@ def prepare_percent(destination: Path) -> tuple[int, int]:
     return image.size
 
 
-def write_header(codex: Path, claude: Path, percent: Path, percent_size: tuple[int, int]) -> None:
+def write_header(codex: Path, claude: Path, antigravity: Path, percent: Path, percent_size: tuple[int, int]) -> None:
     percent_width, percent_height = percent_size
     content = "\n".join(
         (
@@ -107,7 +128,7 @@ def write_header(codex: Path, claude: Path, percent: Path, percent_size: tuple[i
             "",
             "#include <Arduino.h>",
             "",
-            "// Provider brand icons prepared from the installed Codex and Claude desktop apps.",
+            "// Provider brand icons prepared from the installed desktop apps.",
             "// They are flattened onto their fixed page accents at build time so the device",
             "// can copy RGB565 pixels without running a PNG decoder during page transitions.",
             "",
@@ -119,6 +140,11 @@ def write_header(codex: Path, claude: Path, percent: Path, percent_size: tuple[i
             array_source(
                 "claude_brand_icon_rgb565",
                 rgb565_pixels(claude, (226, 122, 86)),
+            ).rstrip(),
+            "",
+            array_source(
+                "antigravity_brand_icon_rgb565",
+                rgb565_pixels(antigravity, (56, 201, 232)),
             ).rstrip(),
             "",
             "// Completion icons are pre-antialiased at each exit size and flattened",
@@ -140,6 +166,16 @@ def write_header(codex: Path, claude: Path, percent: Path, percent_size: tuple[i
                 for size in COMPLETION_SIZES
             ),
             "",
+            "// Antigravity preserves the same five pre-antialiased sizes in",
+            "// row-local RGB565 runs to fit the OTA application partition.",
+            *(
+                array_source(
+                    f"antigravity_completion_icon_{size}_packed",
+                    pack_rgb565_rows(rgb565_pixels(antigravity, (7, 16, 21), size), size),
+                ).rstrip()
+                for size in COMPLETION_SIZES
+            ),
+            "",
             "// The 96 px percent mark is a tight RGBA PNG. Its per-pixel alpha keeps",
             "// the edge smooth across both the paper background and provider accent.",
             byte_array_source("provider_percent_96_png", percent.read_bytes()).rstrip(),
@@ -155,18 +191,22 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--codex-source", type=Path)
     parser.add_argument("--claude-source", type=Path)
+    parser.add_argument("--antigravity-source", type=Path)
     args = parser.parse_args()
 
     codex = ASSET_DIR / "codex-brand-icon-96.png"
     claude = ASSET_DIR / "claude-brand-icon-96.png"
+    antigravity = ASSET_DIR / "antigravity-brand-icon-96.png"
     if args.codex_source:
         prepare_icon(args.codex_source, codex)
     if args.claude_source:
         prepare_icon(args.claude_source, claude)
-    if not codex.is_file() or not claude.is_file():
-        raise RuntimeError("Pass both provider sources once, or keep the prepared design assets")
+    if args.antigravity_source:
+        prepare_icon(args.antigravity_source, antigravity)
+    if not all(icon.is_file() for icon in (codex, claude, antigravity)):
+        raise RuntimeError("Pass the provider sources once, or keep the prepared design assets")
     percent_size = prepare_percent(PERCENT_ASSET)
-    write_header(codex, claude, PERCENT_ASSET, percent_size)
+    write_header(codex, claude, antigravity, PERCENT_ASSET, percent_size)
     print(f"Prepared provider icons in {ASSET_DIR}")
     print(f"Generated {OUTPUT}")
 

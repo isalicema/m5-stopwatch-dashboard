@@ -111,7 +111,7 @@ def parse_diagnostic(line: bytes) -> Optional[tuple[int, int, int]]:
     if len(fields) != 3 or any(not field.isdigit() for field in fields):
         return None
     reset_reason, render_stage, page = (int(field) for field in fields)
-    if reset_reason > 32 or render_stage > 999 or page > 7:
+    if reset_reason > 32 or render_stage > 999 or page > 8:
         return None
     return reset_reason, render_stage, page
 

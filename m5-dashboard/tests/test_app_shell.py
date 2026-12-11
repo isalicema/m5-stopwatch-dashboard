@@ -205,7 +205,7 @@ class AppShellTests(unittest.TestCase):
             self.source,
         )
         self.assertIn("pendingAiHotspotWake = true;", self.source)
-        self.assertIn("currentPage = 5;", lock_block)
+        self.assertIn("currentPage = kHotspotPage;", lock_block)
         locked_loop = self.source.split("void loop()", 1)[1].split(
             "if (screenLocked) {", 1
         )[1].split("updateOverlayTimeout();", 1)[0]

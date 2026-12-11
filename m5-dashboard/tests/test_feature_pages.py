@@ -15,17 +15,17 @@ class FeaturePageTests(unittest.TestCase):
             PROJECT / "firmware/M5Dashboard/interaction_logic.h"
         ).read_text(encoding="utf-8")
 
-    def test_ai_hotspot_is_sixth_page_with_alert_feedback(self):
-        self.assertIn("currentPage == 5", self.source)
+    def test_ai_hotspot_is_seventh_page_with_alert_feedback(self):
+        self.assertIn("currentPage == kHotspotPage", self.source)
         self.assertIn("drawAIHotspotPage();", self.source)
         self.assertIn("kAiScreamTones", self.source)
         self.assertIn("startVibration(220, 650);", self.source)
         self.assertIn("performAIHotspotAction(const String &action)", self.source)
         self.assertIn('"/api/ai/ack"', self.source)
 
-    def test_obsidian_dice_is_seventh_page_with_touch_and_shake(self):
+    def test_obsidian_dice_is_eighth_page_with_touch_and_shake(self):
         self.assertIn("drawObsidianDicePage();", self.source)
-        self.assertIn("currentPage = 6;", self.source)
+        self.assertIn("currentPage = kObsidianPage;", self.source)
         self.assertIn("updateObsidianDiceShake();", self.source)
         self.assertIn('performObsidianAction("roll")', self.source)
         self.assertIn("dashboardFeatureTouchTarget", self.interaction)
@@ -45,7 +45,7 @@ class FeaturePageTests(unittest.TestCase):
         self.assertIn("kAIHotspotActionTouchRight = 390", self.interaction)
         self.assertIn("dashboardAIHotspotTouchTarget", self.interaction)
         self.assertIn("dashboardFeatureTapAccepted", self.interaction)
-        self.assertIn("bool featureTap = (currentPage == 5 || currentPage == 6)", self.source)
+        self.assertIn("bool featureTap = (currentPage == kHotspotPage || currentPage == kObsidianPage)", self.source)
         self.assertIn("gestureThreshold = kFeatureActionTapSlop + 1", self.source)
         self.assertIn("abs(touch.distanceX()) >= kSwipeThreshold", self.source)
 

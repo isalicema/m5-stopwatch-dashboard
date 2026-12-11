@@ -107,6 +107,13 @@ class QuotaRingTests(unittest.TestCase):
         self.assertNotIn("canvas.fillArc", hero)
         self.assertNotIn("drawThickRoundedLine", hero)
 
+    def test_antigravity_header_uses_full_name_and_shared_provider_status(self):
+        provider = function_source(self.source, "void drawProviderEditorialPage(")
+        self.assertIn('antigravityProvider ? "Antigravity"', provider)
+        self.assertIn("providerEditorialStatus(provider)", provider)
+        self.assertIn("drawEditorialHeader(providerName, status, ink)", provider)
+        self.assertIn("antigravity.connected = antigravitySynced", self.source)
+
     def test_proven_provider_renderer_remains_as_a_disabled_fallback(self):
         self.assertIn("constexpr bool kProviderRegressionSafeRenderer = false", self.source)
         safe = function_source(self.source, "void drawRegressionSafeProviderPage(")

@@ -61,6 +61,7 @@ def compact_dashboard_snapshot(snapshot: Dict[str, Any]) -> Dict[str, Any]:
 
     codex = section("codex")
     claude = section("claude")
+    antigravity = section("antigravity")
     ai_usage = section("ai_usage")
     hotspot = section("ai_hotspot")
     obsidian = section("obsidian")
@@ -111,6 +112,14 @@ def compact_dashboard_snapshot(snapshot: Dict[str, Any]) -> Dict[str, Any]:
         ),
         "codex": compact_codex,
         "claude": compact_claude,
+        "antigravity": {
+            **picked(antigravity, ("today_tokens", "lifetime_tokens", "week_used_percent",
+                                  "quota_stale", "active_count")),
+            "tasks": [picked(task, ("title", "status"))
+                      for task in (antigravity.get("tasks") or [])[:3]
+                      if isinstance(task, dict)],
+            **picked(antigravity, ("completion_sequences",)),
+        } if antigravity else {},
         "weather": picked(
             section("weather"),
             ("available", "city", "temperature_c", "weather_code", "label", "updated_at"),
@@ -291,6 +300,9 @@ class DashboardState:
             "updated_at": 0,
             "error": "starting",
         }
+        self._antigravity_activity: Dict[str, Any] = {"active_count": None, "tasks": []}
+        self._antigravity_completions: Dict[str, Dict[str, Any]] = {}
+        self._last_antigravity_sequence = 0
         self._obsidian: Dict[str, Any] = {
             "connected": False,
             "available_count": 0,
@@ -314,12 +326,26 @@ class DashboardState:
 
     def add_completion(self, provider: str, value: Dict[str, Any]) -> Dict[str, Any]:
         """Merge an authenticated Stop receipt before notifying the device."""
-        if provider not in {"codex", "claude"}:
+        if provider not in {"codex", "claude", "antigravity"}:
             raise ValueError("invalid completion provider")
         completion_id = str(value.get("id") or "")[:64]
         completed_at = max(0, int(value.get("completed_at") or 0))
         if not completion_id or completed_at <= 0:
             raise ValueError("invalid completion receipt")
+        if provider == "antigravity":
+            with self._lock:
+                existing = self._antigravity_completions.get(completion_id)
+                if existing is not None:
+                    return dict(existing)
+                # Nanosecond sequences keep successive completions distinct,
+                # even when both clients finish within the same second.
+                sequence = max(time.time_ns(), self._last_antigravity_sequence + 1)
+                self._last_antigravity_sequence = sequence
+                result = {"completed_at": completed_at, "sequence": sequence}
+                self._antigravity_completions[completion_id] = result
+                if len(self._antigravity_completions) > 64:
+                    del self._antigravity_completions[next(iter(self._antigravity_completions))]
+                return dict(result)
         title = str(value.get("title") or ("Codex" if provider == "codex" else "Claude"))[:36]
         result = {"id": completion_id, "title": title, "completed_at": completed_at}
         with self._lock:
@@ -348,6 +374,10 @@ class DashboardState:
         with self._lock:
             self._ai_hotspot = copy.deepcopy(value)
 
+    def set_antigravity_activity(self, value: Dict[str, Any]) -> None:
+        with self._lock:
+            self._antigravity_activity = copy.deepcopy(value)
+
     def set_obsidian(self, value: Dict[str, Any]) -> None:
         with self._lock:
             self._obsidian = copy.deepcopy(value)
@@ -364,6 +394,14 @@ class DashboardState:
             ai_usage = copy.deepcopy(self._ai_usage)
             codex = _apply_usage_board_provider(codex, ai_usage, "codex")
             claude = _apply_usage_board_provider(claude, ai_usage, "claude")
+            antigravity = {
+                **(ai_usage.get("antigravity", {}) if ai_usage.get("connected") else {}),
+                **copy.deepcopy(self._antigravity_activity),
+            }
+            if self._antigravity_completions:
+                antigravity["completion_sequences"] = [
+                    item["sequence"] for item in list(self._antigravity_completions.values())[-12:]
+                ]
             if self._aggregate_peers:
                 codex = merge_provider_states(
                     codex, self._peer_states, "codex", self._device_label
@@ -379,6 +417,7 @@ class DashboardState:
                 "ticktick": copy.deepcopy(self._ticktick),
                 "codex": codex,
                 "claude": claude,
+                "antigravity": antigravity,
                 "weather": copy.deepcopy(self._weather),
                 "ai_usage": ai_usage,
                 "ai_hotspot": copy.deepcopy(self._ai_hotspot),

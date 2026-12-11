@@ -18,7 +18,7 @@ DEFAULT_STATE = Path.home() / "Library/Application Support/M5Dashboard/claude_ho
 DEFAULT_CONFIG = Path.home() / "Library/Application Support/M5Dashboard/config.json"
 
 
-def notify_bridge(completion: Dict[str, Any]) -> bool:
+def notify_bridge(completion: Dict[str, Any], provider: str = "claude") -> bool:
     """Publish one content-free completion and silently fall back to polling."""
     configured = os.environ.get("M5_DASH_CONFIG")
     path = Path(configured).expanduser() if configured else DEFAULT_CONFIG
@@ -30,7 +30,7 @@ def notify_bridge(completion: Dict[str, Any]) -> bool:
         if not token:
             return False
         request = urllib.request.Request(
-            "http://127.0.0.1:%d/api/internal/completion/claude" % port,
+            "http://127.0.0.1:%d/api/internal/completion/%s" % (port, provider),
             data=json.dumps(completion, separators=(",", ":")).encode("utf-8"),
             headers={"X-Dashboard-Token": token, "Content-Type": "application/json"},
             method="POST",

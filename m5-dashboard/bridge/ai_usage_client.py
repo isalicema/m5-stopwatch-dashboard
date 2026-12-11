@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 import urllib.parse
@@ -19,6 +20,28 @@ def _nonnegative_int(value: Any) -> int:
         return max(0, int(value))
     except (TypeError, ValueError):
         return 0
+
+
+def _token_count(value: Any) -> Optional[int]:
+    return value if type(value) is int and 0 <= value <= 2**63 - 1 else None
+
+
+def _antigravity_quota(payload: Dict[str, Any]) -> Dict[str, Any]:
+    channel = next(
+        (row for row in (payload.get("channels") or [])
+         if isinstance(row, dict) and row.get("id") == "antigravity"),
+        {},
+    )
+    status = channel.get("status")
+    if status not in ("online", "stale", "dormant"):
+        return {}
+    for window in channel.get("windows") or []:
+        if not isinstance(window, dict) or window.get("label") != "Gemini 7天":
+            continue
+        used = window.get("usedPct")
+        if type(used) in (int, float) and 0 <= used <= 100 and math.isfinite(used):
+            return {"week_used_percent": int(round(used)), "quota_stale": status != "online"}
+    return {}
 
 
 def _today(timezone_name: str) -> str:
@@ -51,10 +74,17 @@ def normalize_ai_usage(
     }
 
     channels = []
+    antigravity = {}
     for raw in payload.get("channels") or []:
         if not isinstance(raw, dict):
             continue
         channel_id = str(raw.get("id") or "")
+        if channel_id == "antigravity":
+            daily = raw.get("daily")
+            antigravity = {
+                "today_tokens": _token_count(daily[-1] if isinstance(daily, list) and daily else None),
+                "lifetime_tokens": _token_count(raw.get("total")),
+            }
         if channel_id not in TOKEN_CHANNELS:
             continue
         daily = raw.get("daily") if isinstance(raw.get("daily"), list) else []
@@ -89,6 +119,7 @@ def normalize_ai_usage(
         "today_authoritative_tokens": _nonnegative_int(today.get("auth")),
         "breakdown": breakdown,
         "channels": channels,
+        "antigravity": antigravity,
         "incomplete_channels": incomplete,
         "approximate": any(item["approximate"] for item in channels),
         "updated_at": int(now if now is not None else time.time()),
@@ -178,6 +209,7 @@ def fetch_ai_usage(config: Dict[str, Any]) -> Dict[str, Any]:
         normalized["provider_quotas"] = {}
     else:
         normalized["provider_quotas"] = normalize_provider_quotas(quota_payload)
+        normalized["antigravity"].update(_antigravity_quota(quota_payload))
     return normalized
 
 

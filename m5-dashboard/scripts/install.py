@@ -36,6 +36,7 @@ def paths() -> Dict[str, Path]:
         "config": target / "config.json",
         "hooks": Path.home() / ".codex/hooks.json",
         "claude_settings": Path.home() / ".claude/settings.json",
+        "antigravity_hooks": Path.home() / ".gemini/config/hooks.json",
         "launch_agent": Path.home() / "Library/LaunchAgents" / (LAUNCH_LABEL + ".plist"),
         "audio_launch_agent": Path.home() / "Library/LaunchAgents" / (AUDIO_LAUNCH_LABEL + ".plist"),
         "typeless_settings": Path.home() / "Library/Application Support/Typeless/app-settings.json",
@@ -455,6 +456,31 @@ def install_hooks(p: Dict[str, Path]) -> None:
     hook_file.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print("Installed Codex hooks: %s" % hook_file)
     print("Next: restart the desktop app and trust the new hooks in the hooks review UI.")
+
+
+def install_antigravity_completion_hook(p: Dict[str, Path]) -> None:
+    """Register one shared observer for the Antigravity App and CLI."""
+    hook_file = p["antigravity_hooks"]
+    existing = hook_file.exists()
+    try:
+        config = json.loads(hook_file.read_text(encoding="utf-8")) if existing else {}
+    except (OSError, ValueError) as exc:
+        raise SystemExit("Cannot read Antigravity hooks: %s" % exc) from exc
+    if not isinstance(config, dict):
+        raise SystemExit("Antigravity hooks must be a JSON object")
+    command = "/usr/bin/python3 " + shlex.quote(
+        str(p["installed_app"] / "bridge/antigravity_hook.py")
+    )
+    handler = {"type": "command", "command": command, "timeout": 2}
+    group = {"PreInvocation": [handler], "Stop": [handler]}
+    copy_app(p)
+    if config.get("m5-stopwatch-completion") == group:
+        return
+    if existing:
+        _backup(hook_file)
+    config["m5-stopwatch-completion"] = group
+    _atomic_json_write(hook_file, config)
+    print("Installed Antigravity App and CLI completion hooks: %s" % hook_file)
 
 
 def install_claude_completion_hook(p: Dict[str, Path]) -> None:
@@ -922,6 +948,10 @@ def main() -> None:
         "--claude-hook", action="store_true",
         help="append only the Claude Stop completion hook",
     )
+    parser.add_argument(
+        "--antigravity-hook", action="store_true",
+        help="install the Antigravity App and CLI completion hook",
+    )
     parser.add_argument("--launch-agent", action="store_true", help="install the macOS startup plist")
     parser.add_argument("--typeless", action="store_true", help="configure Typeless and on-demand M5 audio input")
     parser.add_argument("--all", action="store_true", help="install bridge, hooks, Typeless, and session audio helper")
@@ -939,17 +969,17 @@ def main() -> None:
     )
     args = parser.parse_args()
     if not (
-        args.hooks or args.claude_hook or args.launch_agent or args.typeless or args.all
+        args.hooks or args.claude_hook or args.antigravity_hook or args.launch_agent or args.typeless or args.all
         or args.add_peer_from_usage or args.peer_node or args.peer_usb
     ):
         parser.error(
-            "choose --hooks, --claude-hook, --launch-agent, --typeless, --all, "
+            "choose --hooks, --claude-hook, --antigravity-hook, --launch-agent, --typeless, --all, "
             "--add-peer-from-usage, --peer-node, or --peer-usb"
         )
     if args.peer_node or args.peer_usb:
         if any(
             (
-                args.hooks, args.claude_hook, args.launch_agent, args.typeless,
+                args.hooks, args.claude_hook, args.antigravity_hook, args.launch_agent, args.typeless,
                 args.all, args.add_peer_from_usage,
             )
         ):
@@ -967,6 +997,8 @@ def main() -> None:
         install_hooks(p)
     if args.claude_hook:
         install_claude_completion_hook(p)
+    if args.antigravity_hook:
+        install_antigravity_completion_hook(p)
     if args.launch_agent or args.all:
         install_launch_agent(p)
     if args.typeless or args.all:

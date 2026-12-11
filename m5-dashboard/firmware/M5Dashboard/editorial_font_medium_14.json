@@ -3,11 +3,11 @@
   "font_marker": "M5DASH_FONT_EDITORIAL_MEDIUM_14_V1",
   "identity_verified": true,
   "pixel_size": 14,
-  "glyph_count": 235,
+  "glyph_count": 238,
   "first_codepoint": 32,
   "last_codepoint": 40614,
-  "vlw_size": 45127,
-  "vlw_sha256": "ed5608e1c2b808d4ce1215889083c71f7cea9df03b580d68590dd73eed21040c",
+  "vlw_size": 45799,
+  "vlw_sha256": "84337cc3793cfb9e85782a74ee7354024c99e98da2fdefba9713c6c3a9da7bf3",
   "source_file": "NotoSansCJKsc-Medium.otf",
   "source_sha256": "25033438cfa41f1873d4902b8555956557b765117756bcef96406e023e49578c",
   "required_probe_glyphs": "",
@@ -41,6 +41,24 @@
       "source_file": "NotoSansSC-Medium.ttf",
       "source_sha256": "09f17deea660cdd9cc2ba1e8b90adad18eabeca73b62b3c5f76b7ec3b61b33e0",
       "font_name": "Noto Sans SC Medium",
+      "pixel_size": 14
+    },
+    "据": {
+      "source_file": "NotoSansCJKsc-Medium.otf",
+      "source_sha256": "25033438cfa41f1873d4902b8555956557b765117756bcef96406e023e49578c",
+      "font_name": "Noto Sans S Chinese Medium",
+      "pixel_size": 14
+    },
+    "数": {
+      "source_file": "NotoSansCJKsc-Medium.otf",
+      "source_sha256": "25033438cfa41f1873d4902b8555956557b765117756bcef96406e023e49578c",
+      "font_name": "Noto Sans S Chinese Medium",
+      "pixel_size": 14
+    },
+    "旧": {
+      "source_file": "NotoSansCJKsc-Medium.otf",
+      "source_sha256": "25033438cfa41f1873d4902b8555956557b765117756bcef96406e023e49578c",
+      "font_name": "Noto Sans S Chinese Medium",
       "pixel_size": 14
     }
   }
