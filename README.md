@@ -1,6 +1,6 @@
 # M5 StopWatch Dashboard
 
-[下载当前版本 v1.5.0](https://github.com/isalicema/m5-stopwatch-dashboard/releases/tag/v1.5.0) ·
+[下载已发布版本 v1.5.0](https://github.com/isalicema/m5-stopwatch-dashboard/releases/tag/v1.5.0) ·
 [安装指南](docs/install-release.md) ·
 [问题、建议与使用反馈](https://github.com/isalicema/m5-stopwatch-dashboard/issues/new/choose)
 
@@ -23,7 +23,10 @@ USB-C 线。Mac 需要可用的 Python 3；TickTick、Typeless 和 AI 用量伴�
    `python3 scripts/install.py --launch-agent`。安装器生成本机 Token，插线进入 Dashboard 后通过 USB 自动配对。
 4. 基础连接跑通后，再按下面的[伴随项目说明](#按需安装的伴随项目)接入需要的功能。
 
-本次发布通过源码测试与固件编译；完整关机后单击开机的电源交互已在同一源码修复上完成真机验收。
+以下八屏和 Antigravity 功能描述的是当前 `main` 源码，需要使用包含该功能的 Bridge 与
+手表固件；现有 v1.5.0 预编译 Release 为此前的七屏版本，不包含 Antigravity 用量页或完成动画。
+
+v1.5.0 发布通过源码测试与固件编译；完整关机后单击开机的电源交互已在同一源码修复上完成真机验收。
 自动化测试与这项验收不替代其他外设、网络或伴随服务组合的真机验证。
 如果装好了，也欢迎到[使用反馈](https://github.com/isalicema/m5-stopwatch-dashboard/issues/new?template=experience.yml)
 告诉我们你在用哪些功能；卡住时可直接[报告问题](https://github.com/isalicema/m5-stopwatch-dashboard/issues/new?template=bug_report.yml)。
@@ -33,13 +36,13 @@ USB-C 线。Mac 需要可用的 Python 3；TickTick、Typeless 和 AI 用量伴�
 开机先进入程序选择器：A/B 在 `Dashboard`、本地 `Stopwatch` 和 `Timer` 之间切换高亮；
 轻触任一程序卡可直接进入对应程序。
 
-- **Dashboard** 是七屏个人工作台，连接 Mac Bridge 后获得 TickTick、AI 用量、热点、
+- **Dashboard** 在当前源码中是八屏个人工作台，连接 Mac Bridge 后获得 TickTick、AI 用量、热点、
   Obsidian 与 Typeless 能力。
 - **Stopwatch** 保留独立的本地秒表体验，不联网也能开始、暂停、记圈和复位。
 - **Timer** 是完全离线的本地倒计时器，A/B 保存两个可调分钟预设，到点后以屏幕、振动和
   双响门铃提醒，并继续显示超时正计时。
 
-## Dashboard 的七个世界
+## Dashboard 的八个世界
 
 | 屏幕 | 它在做什么 | 可以怎么用 |
 |---|---|---|
@@ -47,11 +50,14 @@ USB-C 线。Mac 需要可用的 Python 3；TickTick、Typeless 和 AI 用量伴�
 | 2. TickTick 专注 | 把正计时和 25 分钟倒计时放在同一页 | A 控制正计时，B 控制倒计时；单击开始/暂停/继续，双击结束 |
 | 3. Codex | 显示当前状态、剩余额度、重置时间、今日与累计用量 | 有活动任务时轻触 Codex 图标查看详情；对话内容默认保持私密 |
 | 4. Claude Code | 显示 Claude Code 的活动、额度窗口与 Token 用量 | 有活动任务时轻触 Claude 图标查看详情；没有任务时保持安静 |
-| 5. Typeless | 插线时把 StopWatch 变成 48 kHz USB 麦克风，拔线时降级为 Mac 麦克风遥控器 | `USB MIC` 临时接管输入、结束后归还原麦克风；`MAC MIC` 经 Wi-Fi 启停 Typeless 并保留电脑麦克风；两条 Bridge 链路都不可用时显示 `NO BRIDGE` |
-| 6. AI 热点尖叫 | 监听 Codex Reset、AIHOT、DeepSeek、Kimi 与官方信源；重大模型、额度或安全事件才真正“尖叫” | 新热点会播放声音并震动；`知道了` 与 `打开` 使用适配圆屏边缘的扩大触摸区，并在 Mac 打开原文 |
-| 7. Obsidian 幸运笔记 | 从明确授权的知识库随机重遇一篇笔记 | 轻触骰子、点 `再摇` 或晃动设备重新抽取；点 `打开文档` 回到 Obsidian |
+| 5. Antigravity | 显示 Gemini 7 天剩余额度、今日与累计 Token 和活动任务数 | 轻触 Logo 查看最多三条正在进行的顶层任务摘要；缓存额度标为旧数据 |
+| 6. Typeless | 插线时把 StopWatch 变成 48 kHz USB 麦克风，拔线时降级为 Mac 麦克风遥控器 | `USB MIC` 临时接管输入、结束后归还原麦克风；`MAC MIC` 经 Wi-Fi 启停 Typeless 并保留电脑麦克风；两条 Bridge 链路都不可用时显示 `NO BRIDGE` |
+| 7. AI 热点尖叫 | 监听 Codex Reset、AIHOT、DeepSeek、Kimi 与官方信源；重大模型、额度或安全事件才真正“尖叫” | 新热点会播放声音并震动；`知道了` 与 `打开` 使用适配圆屏边缘的扩大触摸区，并在 Mac 打开原文 |
+| 8. Obsidian 幸运笔记 | 从明确授权的知识库随机重遇一篇笔记 | 轻触骰子、点 `再摇` 或晃动设备重新抽取；点 `打开文档` 回到 Obsidian |
 
-![M5 StopWatch Dashboard 七屏预览](design/stopwatch-ui-preview.png)
+![M5 StopWatch Dashboard v1.5.0 旧版七屏预览](design/stopwatch-ui-preview.png)
+
+上图为 v1.5.0 旧版七屏预览，尚未展示当前源码中的 Antigravity 页。
 
 ## 按键与电源
 
@@ -65,7 +71,7 @@ USB-C 线。Mac 需要可用的 Python 3；TickTick、Typeless 和 AI 用量伴�
 红色电源键负责整块表的状态：
 
 - **短按**：熄屏或唤醒。熄屏时关闭显示、触控与麦克风，但 Wi-Fi、扬声器和震动仍待命；
-  若此时收到 AI 尖叫，下一次唤醒会直接进入第 6 屏。
+  若此时收到 AI 尖叫，下一次唤醒会直接进入第 7 屏。
 - **双击**：仅在运行中从任意页面回到程序选择器；真关机后单击电源键开机。
 - **长按**：未连接 USB 时，约 `0.7 秒`进入可取消的关机预告；继续按到约 `2.5 秒`才真正
   关机，阈值前松手会取消并恢复原界面。仅接充电器或充电宝时也支持长按关机；当 USB 已被
@@ -74,7 +80,7 @@ USB-C 线。Mac 需要可用的 Python 3；TickTick、Typeless 和 AI 用量伴�
 短按熄屏会快速淡出并轻震；真关机显示 `POWER OFF · SHUTTING DOWN`，冷启动显示
 `M5 DASHBOARD · STARTING`，因此可以直观看出当前只是熄屏，还是完整关机/开机。
 
-触摸屏左右滑动切换七屏；左侧 `2/5` 纵向滑动调节亮度，右侧 `2/5` 纵向滑动调节
+触摸屏左右滑动切换八屏；左侧 `2/5` 纵向滑动调节亮度，右侧 `2/5` 纵向滑动调节
 提示音量，上滑增加、下滑降低。中间 `1/5` 是纵向调节安全区，不触发亮度或音量，
 但仍可左右滑动切换页面。
 
@@ -94,22 +100,22 @@ USB-C 线。Mac 需要可用的 Python 3；TickTick、Typeless 和 AI 用量伴�
 ## 按需安装的伴随项目
 
 Dashboard 本体可以独立安装，但不同屏幕的数据来自不同的本机服务；不使用某项功能时，
-不必为了凑齐七屏而安装所有依赖。
+不必为了凑齐八屏而安装所有依赖。
 
 | 伴随项目 | 是否必装 | 提供什么 |
 |---|---|---|
-| [Multi AI Usage Monitor](https://github.com/isalicema/api-usage-board) | 推荐，但不是启动 Dashboard 的硬依赖 | 首页当天全部 Coding AI Token，Codex/Claude 的统一配额与重置窗口，Claude 今日及可回溯累计 Token；还可汇总 Kimi Code、DeepSeek、OpenRouter 与 Grok |
+| [Multi AI Usage Monitor](https://github.com/isalicema/api-usage-board) | 推荐，但不是启动 Dashboard 的硬依赖 | 首页 Coding AI Token 汇总，Codex/Claude 的配额与用量，以及 Antigravity 的 Gemini 7 天额度、今日与可回溯累计 Token；还可汇总 Kimi Code、DeepSeek、OpenRouter 与 Grok |
 | [M5StickS3 TickTick Focus Bridge](https://github.com/isalicema/m5stick-ticktick-focus) | 只在使用第 2 屏时需要 | TickTick 正计时、25 分钟倒计时及今日专注累计 |
-| Typeless for macOS | 只在使用第 5 屏时需要 | USB 手表麦克风或 Wi-Fi `MAC MIC` 听写 |
+| Typeless for macOS | 只在使用第 6 屏时需要 | USB 手表麦克风或 Wi-Fi `MAC MIC` 听写 |
 
 没有安装 Multi AI Usage Monitor 时，Codex 仍可从本机 App Server、Hooks 与 session 日志显示
 活动任务、官方额度和本机今日用量；Claude Code 仍可显示本机活动任务。此时首页 AI 汇总显示
-`AI--`，Claude 的 Token/额度增强字段不可用。若不打算安装，可在本机 `config.json` 中将
+`AI--`，Claude 的 Token/额度增强字段和 Antigravity 的额度与用量不可用。若不打算安装，可在本机 `config.json` 中将
 `ai_usage.enabled` 设为 `false`，不会影响时钟、专注、Typeless、热点或 Obsidian。
 
-## 两条完成动画路线
+## 任务完成动画
 
-Codex 与 Claude Code 的完成动画刻意采用两条独立路线，不把普通工具调用或 thinking
+Codex、Claude Code 与 Antigravity 各自使用完成信号，不把普通工具调用或 thinking
 误判成任务完成：
 
 - **Codex** 搭载产品自身的 `notify` / `agent-turn-complete` 终态通知。它可以与 peon-ping
@@ -117,14 +123,22 @@ Codex 与 Claude Code 的完成动画刻意采用两条独立路线，不把普�
 - **Claude Code** 默认由 Bridge 轻量读取 `~/.claude/projects` 会话 JSONL。只有带可见最终
   回复的 `end_turn` 才生成完成动画；`tool_use`、`pause_turn`、`max_tokens` 和仅有 thinking
   的 `end_turn` 都继续视为工作中。
+- **Antigravity** 桌面版与 CLI 使用共同的生命周期 Hook。顶层任务正常完成且后台工作
+  已收尾时，每一轮播放一次青蓝色对勾动画。
 
-两条路线都只向手表发送完成时间和默认匿名任务标识；任务标题与对话预览仍需在本机配置中
-显式开启。Claude 不要求安装 peon-ping，也不依赖它是否成功播放音效。详细安装与旧式 Hook
-兼容方式见 [Bridge 说明](m5-dashboard/README.md#3-安装-codex-hook-与常驻服务)。
+使用已包含此功能的 Bridge 和手表固件，在 `m5-dashboard` 目录运行一次
+`python3 scripts/install.py --antigravity-hook`，即可为桌面版与 CLI 写入共同的全局配置，
+并保留已有第三方 Hook。更多细节见 [Antigravity 安装说明](m5-dashboard/README.md#3-安装-codex-hook-与常驻服务)。
+
+完成通知采用匿名标识；Codex 和 Claude 的任务标题与对话预览仍需在本机配置中
+显式开启，Antigravity 页仅显示活动任务的短标题与状态。Claude 不要求安装 peon-ping，
+也不依赖它是否成功播放音效。详细安装与旧式 Hook 兼容方式见
+[Bridge 说明](m5-dashboard/README.md#3-安装-codex-hook-与常驻服务)。
 
 ## 安全与隐私
 
-- 公开示例默认关闭任务标题和对话预览。
+- 公开示例默认关闭 Codex/Claude 的任务标题和对话预览；Antigravity 页显示活动任务短标题，
+  不发送对话正文。
 - 真实的 `config.json`、TickTick/桥接令牌、`secrets.h`、任务日志、构建缓存
   和 `dist/` 均被 `.gitignore` 排除。
 - 天气地点、Obsidian 根目录与 Mac 名称都属于本机配置；公开示例不包含维护者的真实地址、
