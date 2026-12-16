@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import logging
 import socket
 import threading
 import time
-from typing import Optional
 
 
 DISCOVERY_QUERY = b"M5DASH_DISCOVER_V1"
 DISCOVERY_RESPONSE_PREFIX = "M5DASH_BRIDGE_V1"
 COMPLETION_EVENT_PREFIX = "M5DASH_EVENT_V1|completion|"
 COMPLETION_EVENT_PORT = 42101
+DISCOVERY_SOCKET_RETRY_SECONDS = 1.0
+
+logger = logging.getLogger(__name__)
 
 
 def build_discovery_response(http_port: int) -> bytes:
@@ -77,44 +80,41 @@ class DiscoveryResponder(threading.Thread):
         self.discovery_port = int(discovery_port)
         self.response = build_discovery_response(http_port)
         self._stop_event = threading.Event()
-        self._socket: Optional[socket.socket] = None
 
     def stop(self) -> None:
         self._stop_event.set()
-        sock = self._socket
-        if sock:
-            try:
-                sock.close()
-            except OSError:
-                pass
 
     def run(self) -> None:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._socket = sock
         seen_clients: set[str] = set()
-        try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            sock.bind((self.bind, self.discovery_port))
-            sock.settimeout(0.5)
-            print("M5 discovery listening on UDP port %d" % self.discovery_port, flush=True)
-            while not self._stop_event.is_set():
-                try:
-                    payload, address = sock.recvfrom(256)
-                except socket.timeout:
-                    continue
-                except OSError:
-                    if self._stop_event.is_set():
-                        break
-                    raise
-                if payload.strip() == DISCOVERY_QUERY:
-                    if address[0] not in seen_clients:
-                        seen_clients.add(address[0])
-                        print("Dashboard discovery request from %s" % address[0], flush=True)
-                    sock.sendto(self.response, address)
-        finally:
-            self._socket = None
+        while not self._stop_event.is_set():
             try:
-                sock.close()
-            except OSError:
-                pass
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                    sock.bind((self.bind, self.discovery_port))
+                    sock.settimeout(0.5)
+                    print("M5 discovery listening on UDP port %d" % self.discovery_port, flush=True)
+                    reply_failed = False
+                    while not self._stop_event.is_set():
+                        try:
+                            payload, address = sock.recvfrom(256)
+                        except socket.timeout:
+                            continue
+                        if self._stop_event.is_set() or payload.strip() != DISCOVERY_QUERY:
+                            continue
+                        if address[0] not in seen_clients:
+                            seen_clients.add(address[0])
+                            print("Dashboard discovery request from %s" % address[0], flush=True)
+                        try:
+                            sock.sendto(self.response, address)
+                        except OSError as exc:
+                            # The next discovery request can succeed after the route returns.
+                            if not reply_failed:
+                                logger.warning("M5 discovery reply failed: %s", exc)
+                            reply_failed = True
+                        else:
+                            reply_failed = False
+            except OSError as exc:
+                if not self._stop_event.is_set():
+                    logger.warning("M5 discovery socket failed; retrying: %s", exc)
+                    self._stop_event.wait(DISCOVERY_SOCKET_RETRY_SECONDS)
